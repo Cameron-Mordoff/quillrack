@@ -1,0 +1,29 @@
+:root {
+  --bg: light-dark(#ffffff, #1e1f22);
+  --fg: light-dark(#1f2328, #dfe1e5);
+  --muted: light-dark(#59636e, #9da0a8);
+  --border: light-dark(#d1d9e0, #393b40);
+  /* Translucent, because the selection is drawn behind the active line. */
+  --active-line: light-dark(#8c959f1a, #ffffff0d);
+  --selection: light-dark(#b6d7ff, #2e4a6b);
+  --font-ui: system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  overflow: hidden;
+}

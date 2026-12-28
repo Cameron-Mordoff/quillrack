@@ -1,0 +1,21 @@
+[package]
+name = "quillrack"
+version = "0.1.0"
+description = "A fast text editor for IT engineers and homelabbers"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[lib]
+name = "quillrack_lib"
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = [] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

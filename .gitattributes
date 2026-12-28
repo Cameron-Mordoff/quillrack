@@ -1,0 +1,9 @@
+# Text files are stored and checked out with LF on every OS.
+* text=auto eol=lf
+
+# Byte-exact test files. Git must never convert these.
+test-fixtures/** -text
+
+*.png binary
+*.ico binary
+*.icns binary
