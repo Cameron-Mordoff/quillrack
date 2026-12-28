@@ -1,0 +1,67 @@
+// Measures the harness build. Run one scenario at a time, with the PC idle and the window visible.
+//   npm run bench -- startup [runs]
+//   npm run bench -- open   <file in bench-data> [runs] [--plain]
+//   npm run bench -- typing <file in bench-data> [--plain] [--pace=<ms>] [--parse-ahead]
+// --plain renames the file to .txt, which turns highlighting off.
+// --pace waits after each character. 33 is a held-down key; the default is one per frame.
+// --parse-ahead finishes parsing the file before typing starts.
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import { join } from 'node:path';
+import { root, runScenario } from './harness.mjs';
+
+const flags = process.argv.slice(2).filter((arg) => arg.startsWith('--'));
+const [kind, ...rest] = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
+const plain = flags.includes('--plain');
+const pace = Number(flags.find((flag) => flag.startsWith('--pace='))?.slice(7) ?? 0);
+const source = kind === 'startup' ? null : rest.shift();
+const runs = Number(rest[0] ?? { startup: 10, open: 3, typing: 1 }[kind]);
+if (!['startup', 'open', 'typing'].includes(kind) || (kind !== 'startup' && !source)) {
+  console.error('Usage: npm run bench -- startup | open <file> | typing <file>. See scripts/bench.mjs.');
+  process.exit(2);
+}
+
+/**
+ * Memory of the app and its WebView2 processes, in MB. Windows only for now.
+ * WebView2 processes are not children of the app, but their command lines name it.
+ * Peaks are added up per process, so the total is an upper bound.
+ */
+function memory() {
+  if (process.platform !== 'win32') return null;
+  const script = `$p = Get-CimInstance Win32_Process -Filter "Name='quillrack-harness.exe' OR (Name='msedgewebview2.exe' AND CommandLine LIKE '%quillrack-harness.exe%')"
+    @{ processes = @($p).Count
+       peakWorkingSet = [math]::Round(($p | measure PeakWorkingSetSize -Sum).Sum / 1KB)
+       private = [math]::Round(($p | measure PrivatePageCount -Sum).Sum / 1MB) } | ConvertTo-Json -Compress`;
+  return JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', script]).toString());
+}
+
+/** Combines the runs by taking the median of every number. */
+function median(reports) {
+  const first = reports[0];
+  if (typeof first === 'number') {
+    const sorted = reports.toSorted((a, b) => a - b);
+    return Math.round(sorted[Math.floor(sorted.length / 2)] * 10) / 10;
+  }
+  if (typeof first !== 'object' || first === null) return first;
+  return Object.fromEntries(Object.keys(first).map((key) => [key, median(reports.map((report) => report[key]))]));
+}
+
+const files = source ? { [plain ? source.replace(/\.json$/, '.txt') : source]: join(root, 'bench-data', source) } : {};
+const reports = [];
+for (let run = 0; run < runs; run++) {
+  const { visible, focused, ...report } = await runScenario({ kind, pace, parseAhead: flags.includes('--parse-ahead') }, files, () =>
+    kind === 'open' ? { memoryMb: memory() } : {},
+  );
+  if (!visible || !focused) throw new Error('The window was hidden or lost focus, so the timing is not valid');
+  reports.push(report);
+}
+
+const startups = reports.map((report) => report.startup);
+const summary = {
+  scenario: [kind, source, ...flags].filter(Boolean).join(' '),
+  runs,
+  machine: `${os.cpus()[0].model.trim()}, ${Math.round(os.totalmem() / 2 ** 30)} GB, ${os.version()} ${os.release()}`,
+  ...(kind === 'startup' && { fastest: Math.min(...startups), slowest: Math.max(...startups) }),
+  median: median(reports),
+};
+console.log(JSON.stringify(summary, null, 2));

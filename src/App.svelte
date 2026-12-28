@@ -2,7 +2,7 @@
   import type { Text } from '@codemirror/state';
   import { EditorView, keymap } from '@codemirror/view';
   import type { Attachment } from 'svelte/attachments';
-  import { createState } from './lib/editor/setup';
+  import { createState, highlighting } from './lib/editor/setup';
   import { decode, encode } from './lib/editor/text';
   import {
     closeDocument,
@@ -67,14 +67,21 @@
     const next = await openDocument();
     if (!next) return;
 
-    const doc = decode(await readDocument(next.id), next.readOnly !== null);
+    // The marks cost nothing, and show in the profiler and the benchmarks.
+    performance.mark('open:info');
+    const bytes = await readDocument(next.id);
+    performance.mark('open:bytes');
+    const doc = decode(bytes, next.readOnly !== null);
+    performance.mark('open:text');
     // Typing is possible while the dialog is open. Don't replace what was typed.
     if (edited) {
       await closeDocument(next.id);
       message = `"${next.name}" was not opened, because the current text has unsaved changes.`;
       return;
     }
-    view.setState(createState({ doc, readOnly: next.readOnly !== null, extensions }));
+    const language = highlighting(next.name, next.size);
+    view.setState(createState({ doc, readOnly: next.readOnly !== null, extensions: [extensions, language] }));
+    performance.mark('open:shown');
     savedText = view.state.doc;
     const previous = file;
     file = next;

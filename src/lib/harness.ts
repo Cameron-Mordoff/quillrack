@@ -1,0 +1,206 @@
+/** Runs one benchmark or test scenario inside the real app. Only in builds made with `--mode harness`. */
+import { undo } from '@codemirror/commands';
+import { forceParsing, syntaxTreeAvailable } from '@codemirror/language';
+import { EditorView } from '@codemirror/view';
+import { invoke } from '@tauri-apps/api/core';
+
+type Scenario =
+  | { kind: 'startup' }
+  | { kind: 'open'; files: [string] }
+  /**
+   * `pace` is the pause after each character in ms. Zero means one character per frame.
+   * `parseAhead` finishes parsing the whole file before typing starts.
+   */
+  | { kind: 'typing'; files: [string]; pace: number; parseAhead: boolean }
+  | { kind: 'roundtrip'; files: string[] };
+
+const INSERTS = 200;
+
+const frame = () => new Promise<number>((resolve) => requestAnimationFrame(() => resolve(performance.now())));
+const task = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Resolves once the browser has drawn a frame that includes everything done so far. */
+async function painted(): Promise<number> {
+  const drawn = await Promise.race([frame(), task(5000)]);
+  if (drawn === undefined) throw new Error('No frame was drawn for 5 seconds. Is the window hidden or covered?');
+  await task();
+  return performance.now();
+}
+
+async function until(condition: () => boolean, what: string): Promise<void> {
+  const deadline = performance.now() + 20_000;
+  while (!condition()) {
+    if (performance.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await task();
+  }
+}
+
+const text = (selector: string) => document.querySelector(selector)?.textContent ?? '';
+
+function button(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll('button')].find((b) => b.textContent === label);
+  if (!found) throw new Error(`No ${label} button`);
+  return found;
+}
+
+/** The buttons are disabled while the app is busy, and a click on one would be ignored. */
+const idle = () => until(() => !button('Open').disabled, 'the app to be idle');
+
+/** Waits for the page to update, or the message from the previous action would count as this one's. */
+async function click(label: string): Promise<void> {
+  button(label).click();
+  await task();
+}
+
+function editor(): EditorView {
+  const view = EditorView.findFromDOM(document.body);
+  if (!view) throw new Error('No editor');
+  return view;
+}
+
+function summary(values: number[]) {
+  const sorted = values.toSorted((a, b) => a - b);
+  const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+  return { median: at(0.5), p95: at(0.95), worst: sorted.at(-1) };
+}
+
+/** Opens the file through the real button, and reads the marks that App.svelte leaves. */
+async function openFile(file: string) {
+  performance.clearMarks();
+  const start = performance.now();
+  await click('Open');
+  await until(() => text('.name') === file || text('.message') !== '', 'the file to open');
+  if (text('.name') !== file) throw new Error(`Expected ${file}, got: ${text('.name')} ${text('.message')}`);
+  const end = await painted();
+  await idle();
+
+  const mark = (name: string) => performance.getEntriesByName(name)[0]?.startTime ?? NaN;
+  return {
+    readAndCheck: mark('open:info') - start,
+    transfer: mark('open:bytes') - mark('open:info'),
+    decode: mark('open:text') - mark('open:bytes'),
+    buildDocument: mark('open:shown') - mark('open:text'),
+    firstPaint: end - mark('open:shown'),
+    total: end - start,
+  };
+}
+
+async function save(expected = 'Saved'): Promise<number> {
+  const start = performance.now();
+  await click('Save');
+  await until(() => !button('Save').disabled && text('.message') !== '', 'the save to finish');
+  if (text('.message') !== expected) throw new Error(`Expected "${expected}", got "${text('.message')}"`);
+  return performance.now() - start;
+}
+
+async function typeAt(view: EditorView, position: number, pace: number) {
+  view.dispatch({ selection: { anchor: position }, scrollIntoView: true });
+  for (let i = 0; i < 10; i++) await painted();
+
+  const update: number[] = [];
+  const work: number[] = [];
+  const toNextFrame: number[] = [];
+  for (let i = 0; i < INSERTS; i++) {
+    // Frame callbacks run in the order they were requested: ours, CodeMirror's, ours.
+    const frameStart = frame();
+    const start = performance.now();
+    const from = view.state.selection.main.head;
+    view.dispatch({
+      changes: { from, insert: 'x' },
+      selection: { anchor: from + 1 },
+      userEvent: 'input.type',
+      scrollIntoView: true,
+    });
+    const updated = performance.now();
+    const frameEnd = new Promise<number>((resolve) =>
+      requestAnimationFrame(() => {
+        view.contentDOM.getBoundingClientRect(); // Forces layout, so its cost is counted.
+        resolve(performance.now());
+      }),
+    );
+    const [began, ended] = await Promise.all([frameStart, frameEnd]);
+    await task();
+    update.push(updated - start);
+    work.push(updated - start + (ended - began));
+    toNextFrame.push(performance.now() - start);
+    if (pace) await task(pace);
+  }
+  // How many characters went by before the parser caught up and typing became cheap.
+  const slow = work.filter((ms) => ms > 16).length;
+  const parsed = syntaxTreeAvailable(view.state, view.state.selection.main.head);
+  return { update: summary(update), work: summary(work), toNextFrame: summary(toNextFrame), slow, parsed };
+}
+
+/** Parses in slices of 25 ms, as an idle task would. Returns how long it took and the longest slice. */
+async function parseAhead(view: EditorView) {
+  const start = performance.now();
+  let longest = 0;
+  for (let done = false; !done; await task()) {
+    const slice = performance.now();
+    done = forceParsing(view, view.state.doc.length, 25);
+    longest = Math.max(longest, performance.now() - slice);
+    if (slice - start > 20_000) throw new Error('Parsing ahead did not finish in 20 seconds');
+  }
+  return { total: performance.now() - start, longest };
+}
+
+/**
+ * For every file: an unedited save writes nothing, an edit saves, and undoing it saves too.
+ * scripts/e2e.mjs then checks that the bytes on disk are what they were.
+ */
+async function roundTrip(files: string[]) {
+  const editable: string[] = [];
+  for (const file of files) {
+    await openFile(file);
+    if (text('.details').startsWith('Read-only')) {
+      if (!button('Save').disabled) throw new Error(`${file} is read-only but can be saved`);
+      continue;
+    }
+    await save('No changes to save');
+    const view = editor();
+    view.dispatch({ changes: { from: view.state.doc.length, insert: '\nedited' }, userEvent: 'input.type' });
+    await save();
+    undo(view);
+    await save();
+    editable.push(file);
+  }
+  return { editable };
+}
+
+async function run(scenario: Scenario): Promise<object> {
+  if (scenario.kind === 'startup') return {};
+
+  if (scenario.kind === 'roundtrip') return roundTrip(scenario.files);
+
+  const open = await openFile(scenario.files[0]);
+  const view = editor();
+  if (scenario.kind === 'open') {
+    const start = performance.now();
+    view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
+    const scrollToEnd = (await painted()) - start;
+    view.dispatch({ changes: { from: 0, insert: ' ' }, userEvent: 'input.type' });
+    return { open, scrollToEnd, save: await save() };
+  }
+
+  const { doc } = view.state;
+  return {
+    parseAhead: scenario.parseAhead ? await parseAhead(view) : undefined,
+    start: await typeAt(view, 0, scenario.pace),
+    middle: await typeAt(view, doc.lineAt(Math.floor(doc.length / 2)).to, scenario.pace),
+    end: await typeAt(view, view.state.doc.length, scenario.pace),
+  };
+}
+
+/** `ready` is the wall-clock time at which the empty editor had been drawn and focused. */
+export async function runHarness(ready: number): Promise<void> {
+  const scenario = await invoke<string | null>('harness_scenario');
+  if (!scenario) return;
+  const context = {
+    ready,
+    focused: editor().hasFocus,
+    userAgent: navigator.userAgent,
+    visible: document.visibilityState === 'visible',
+  };
+  const result = await run(JSON.parse(scenario) as Scenario).catch((error: unknown) => ({ error: String(error) }));
+  await invoke('harness_report', { report: JSON.stringify({ ...context, ...result }) });
+}

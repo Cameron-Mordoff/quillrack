@@ -13,6 +13,10 @@ pub fn run() {
             files::read_document,
             files::save_document,
             files::close_document,
+            #[cfg(feature = "harness")]
+            harness::harness_scenario,
+            #[cfg(feature = "harness")]
+            harness::harness_report,
         ])
         .run(tauri::generate_context!());
 

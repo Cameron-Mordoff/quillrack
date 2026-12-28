@@ -1,4 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { json } from '@codemirror/lang-json';
+import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
 import {
   drawSelection,
@@ -36,6 +38,19 @@ export function editorExtensions(): Extension {
     keymap.of([...defaultKeymap, ...historyKeymap]),
     theme,
   ];
+}
+
+const MB = 1024 * 1024;
+/**
+ * Above this, typing near the end of a file gets slow: see docs/measurements/phase-0.md.
+ * The harness build goes higher, so that cost can be measured again.
+ */
+const HIGHLIGHT_LIMIT = import.meta.env.MODE === 'harness' ? 20 * MB : 2 * MB;
+
+/** JSON only for now, enough to measure what highlighting costs. Real detection comes in Phase 2. */
+export function highlighting(name: string, size: number): Extension {
+  if (!name.toLowerCase().endsWith('.json') || size > HIGHLIGHT_LIMIT) return [];
+  return [json(), syntaxHighlighting(defaultHighlightStyle)];
 }
 
 /** The nonce Tauri put on the inline style tag in index.html. Empty under the Vite dev server. */
