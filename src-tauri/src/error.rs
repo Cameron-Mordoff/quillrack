@@ -1,0 +1,67 @@
+use std::{io, path::PathBuf};
+
+use serde::{Serialize, Serializer, ser::SerializeStruct};
+
+/// Every failure a command can report. The message is shown to the user as is,
+/// so it says what happened to their file. Never include file contents.
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("\"{name}\" could not be opened: {source}")]
+    Open { name: String, source: io::Error },
+
+    #[error("\"{name}\" is {size_mb} MB. This version opens files up to {limit_mb} MB.")]
+    TooLarge { name: String, size_mb: u64, limit_mb: u64 },
+
+    #[error("\"{name}\" was not saved. The file on disk is unchanged: {source}")]
+    Save { name: String, source: io::Error },
+
+    #[error(
+        "\"{name}\" was not saved, and the original could not be put back in place. \
+         The original is safe at {}: {source}",
+        kept_at.display()
+    )]
+    Displaced { name: String, kept_at: PathBuf, source: io::Error },
+
+    #[error(
+        "\"{name}\" changed on disk after you opened it, so it was not saved. \
+         Copy your changes, then open the file again."
+    )]
+    ChangedOnDisk { name: String },
+
+    #[error("\"{name}\" was moved or deleted after you opened it, so it was not saved.")]
+    Missing { name: String },
+
+    #[error("\"{name}\" is open read-only.")]
+    ReadOnly { name: String },
+
+    #[error("This document is no longer open.")]
+    NotOpen,
+
+    #[error("The editor sent text that cannot be saved safely. Nothing was written.")]
+    InvalidText,
+}
+
+impl AppError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Open { .. } => "open",
+            Self::TooLarge { .. } => "tooLarge",
+            Self::Save { .. } => "save",
+            Self::Displaced { .. } => "displaced",
+            Self::ChangedOnDisk { .. } => "changedOnDisk",
+            Self::Missing { .. } => "missing",
+            Self::ReadOnly { .. } => "readOnly",
+            Self::NotOpen => "notOpen",
+            Self::InvalidText => "invalidText",
+        }
+    }
+}
+
+impl Serialize for AppError {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut out = serializer.serialize_struct("AppError", 2)?;
+        out.serialize_field("code", self.code())?;
+        out.serialize_field("message", &self.to_string())?;
+        out.end()
+    }
+}

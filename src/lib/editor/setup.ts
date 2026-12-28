@@ -39,17 +39,21 @@ export function editorExtensions(): Extension {
 }
 
 /** The nonce Tauri put on the inline style tag in index.html. Empty under the Vite dev server. */
-function cspNonce(): string {
-  return document.querySelector<HTMLStyleElement>('#csp-nonce')?.nonce ?? '';
+function cspNonce(): Extension {
+  const nonce = document.querySelector<HTMLStyleElement>('#csp-nonce')?.nonce;
+  return nonce ? EditorView.cspNonce.of(nonce) : [];
 }
 
-export function createEditor(parent: HTMLElement, doc = ''): EditorView {
-  const nonce = cspNonce();
-  return new EditorView({
-    parent,
-    state: EditorState.create({
-      doc,
-      extensions: [editorExtensions(), nonce ? EditorView.cspNonce.of(nonce) : []],
-    }),
+export interface EditorOptions {
+  doc?: string;
+  readOnly?: boolean;
+  extensions?: Extension;
+}
+
+/** A new state per file, so undo can never bring back text from the previous one. */
+export function createState({ doc = '', readOnly = false, extensions = [] }: EditorOptions = {}): EditorState {
+  return EditorState.create({
+    doc,
+    extensions: [extensions, editorExtensions(), EditorState.readOnly.of(readOnly), cspNonce()],
   });
 }

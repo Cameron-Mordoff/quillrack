@@ -1,0 +1,234 @@
+//! The open documents. The frontend knows them only by ID and never sees a path.
+
+use std::{
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use super::format::{self, LineEnding, ReadOnlyReason, TextFormat};
+use crate::{
+    error::AppError,
+    shared::file_access::{FileAccess, ReplaceError},
+};
+
+const MB: u64 = 1024 * 1024;
+/// The whole file is held in memory. The chunked viewer for larger files comes later.
+const MAX_OPEN_MB: u64 = 256;
+
+type Hash = [u8; 32];
+
+struct OpenDocument {
+    path: PathBuf,
+    name: String,
+    format: Result<TextFormat, ReadOnlyReason>,
+    /// The file on disk as we last read or wrote it.
+    on_disk: Hash,
+    /// Held only until the editor collects it.
+    contents: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentInfo {
+    pub id: u32,
+    pub name: String,
+    pub size: usize,
+    pub bom: bool,
+    pub line_ending: Option<LineEnding>,
+    pub read_only: Option<String>,
+}
+
+#[derive(Default)]
+struct Open {
+    last_id: u32,
+    documents: HashMap<u32, OpenDocument>,
+}
+
+pub struct Documents {
+    access: Box<dyn FileAccess>,
+    open: Mutex<Open>,
+}
+
+impl Documents {
+    pub fn new(access: Box<dyn FileAccess>) -> Self {
+        Self { access, open: Mutex::default() }
+    }
+
+    /// If another thread panicked while holding the lock, the documents are still the user's.
+    fn lock(&self) -> MutexGuard<'_, Open> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn open(&self, path: &Path) -> Result<DocumentInfo, AppError> {
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        let failed = |source| AppError::Open { name: name.clone(), source };
+
+        let size_mb = self.access.size(path).map_err(failed)?.div_ceil(MB);
+        if size_mb > MAX_OPEN_MB {
+            return Err(AppError::TooLarge { name, size_mb, limit_mb: MAX_OPEN_MB });
+        }
+        let contents = self.access.read(path).map_err(failed)?;
+        let format = format::inspect(&contents);
+
+        let mut open = self.lock();
+        open.last_id += 1;
+        let info = DocumentInfo {
+            id: open.last_id,
+            name: name.clone(),
+            size: contents.len(),
+            bom: format.is_ok_and(|format| format.bom),
+            line_ending: format.ok().map(|format| format.line_ending),
+            read_only: format.err().map(|reason| reason.to_string()),
+        };
+        let document = OpenDocument {
+            path: path.to_path_buf(),
+            name,
+            format,
+            on_disk: Sha256::digest(&contents).into(),
+            contents: Some(contents),
+        };
+        open.documents.insert(info.id, document);
+        Ok(info)
+    }
+
+    pub fn take_contents(&self, id: u32) -> Result<Vec<u8>, AppError> {
+        let mut open = self.lock();
+        open.documents.get_mut(&id).and_then(|d| d.contents.take()).ok_or(AppError::NotOpen)
+    }
+
+    /// Returns false if the file already had these exact bytes, in which case nothing is written.
+    pub fn save(&self, id: u32, text: &[u8]) -> Result<bool, AppError> {
+        let mut open = self.lock();
+        let document = open.documents.get_mut(&id).ok_or(AppError::NotOpen)?;
+        let name = || document.name.clone();
+
+        let format = document.format.map_err(|_| AppError::ReadOnly { name: name() })?;
+        let bytes = format::encode(text, format).ok_or(AppError::InvalidText)?;
+
+        // Check the file itself right before writing, not only through a watcher.
+        let current = self.access.read(&document.path).map_err(|source| match source.kind() {
+            io::ErrorKind::NotFound => AppError::Missing { name: name() },
+            _ => AppError::Save { name: name(), source },
+        })?;
+        if Hash::from(Sha256::digest(&current)) != document.on_disk {
+            return Err(AppError::ChangedOnDisk { name: name() });
+        }
+        if current == bytes {
+            return Ok(false);
+        }
+
+        self.access.replace(&document.path, &bytes).map_err(|error| match error {
+            ReplaceError::Unchanged(source) => AppError::Save { name: name(), source },
+            ReplaceError::Displaced { kept_at, source } => {
+                AppError::Displaced { name: name(), kept_at, source }
+            }
+        })?;
+        document.on_disk = Sha256::digest(&bytes).into();
+        Ok(true)
+    }
+
+    pub fn close(&self, id: u32) {
+        self.lock().documents.remove(&id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, sync::Arc, sync::atomic::AtomicUsize, sync::atomic::Ordering};
+
+    use super::*;
+    use crate::{files::format::tests as fixtures, shared::file_access};
+
+    /// Reads the real disk, but refuses every write and counts the attempts.
+    struct FullDisk(Arc<AtomicUsize>);
+
+    impl FileAccess for FullDisk {
+        fn replace(&self, _: &Path, _: &[u8]) -> Result<(), ReplaceError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Err(io::Error::from(io::ErrorKind::StorageFull).into())
+        }
+    }
+
+    fn documents() -> Documents {
+        Documents::new(file_access::platform())
+    }
+
+    fn file_with(contents: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.txt");
+        fs::write(&path, contents).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn every_fixture_survives_open_edit_undo_and_save_on_disk() {
+        for (name, bytes) in fixtures::fixtures() {
+            let (_dir, path) = file_with(&bytes);
+            let documents = documents();
+            let info = documents.open(&path).unwrap();
+            assert_eq!(documents.take_contents(info.id).unwrap(), bytes, "{name}");
+
+            if info.read_only.is_some() {
+                assert!(matches!(documents.save(info.id, b"x"), Err(AppError::ReadOnly { .. })), "{name}");
+            } else {
+                let text = fixtures::as_editor_text(&bytes);
+                // Unedited: same bytes, and no write at all.
+                assert!(!documents.save(info.id, &text).unwrap(), "{name}");
+                // Edited and saved, then undone and saved: back to the original bytes.
+                assert!(documents.save(info.id, &[&text[..], b"\nmore"].concat()).unwrap(), "{name}");
+                assert_ne!(fs::read(&path).unwrap(), bytes, "{name}");
+                assert!(documents.save(info.id, &text).unwrap(), "{name}");
+            }
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{name}");
+        }
+    }
+
+    #[test]
+    fn save_refuses_to_overwrite_a_change_made_on_disk() {
+        let (_dir, path) = file_with(b"mine\n");
+        let documents = documents();
+        let id = documents.open(&path).unwrap().id;
+        fs::write(&path, "theirs\n").unwrap();
+        assert!(matches!(documents.save(id, b"edited\n"), Err(AppError::ChangedOnDisk { .. })));
+        assert_eq!(fs::read(&path).unwrap(), b"theirs\n");
+    }
+
+    #[test]
+    fn save_reports_a_deleted_file_and_does_not_recreate_it() {
+        let (_dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = documents.open(&path).unwrap().id;
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(documents.save(id, b"two\n"), Err(AppError::Missing { .. })));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn failed_save_keeps_the_original_and_can_be_retried() {
+        let (_dir, path) = file_with(b"old\n");
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let documents = Documents::new(Box::new(FullDisk(attempts.clone())));
+        let id = documents.open(&path).unwrap().id;
+        for attempt in 1..=2 {
+            // The second try must fail for the same reason, not as a false "changed on disk".
+            assert!(matches!(documents.save(id, b"new\n"), Err(AppError::Save { .. })));
+            assert_eq!(attempts.load(Ordering::Relaxed), attempt);
+        }
+        assert_eq!(fs::read(&path).unwrap(), b"old\n");
+    }
+
+    #[test]
+    fn closed_and_unknown_documents_are_rejected() {
+        let (_dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = documents.open(&path).unwrap().id;
+        documents.close(id);
+        assert!(matches!(documents.save(id, b"two\n"), Err(AppError::NotOpen)));
+        assert!(matches!(documents.take_contents(id), Err(AppError::NotOpen)));
+    }
+}

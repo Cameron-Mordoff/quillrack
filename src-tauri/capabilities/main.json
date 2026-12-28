@@ -1,7 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "What the editor window may call. No plugin or filesystem permissions.",
+  "description": "What the editor window may call: our own document commands and nothing else.",
   "windows": ["main"],
-  "permissions": []
+  "permissions": [
+    "allow-open-document",
+    "allow-read-document",
+    "allow-save-document",
+    "allow-close-document"
+  ]
 }
