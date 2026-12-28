@@ -19,6 +19,8 @@ const DIR: &str = "QUILLRACK_HARNESS_DIR";
 const ONLY: &str = "QUILLRACK_HARNESS_ONLY";
 /// `dialog` shows the real open dialog. Anything else opens the file directly.
 const PICK: &str = "QUILLRACK_HARNESS_PICK";
+/// Set to `1` to pick the file again instead of reopening it.
+const FORGET: &str = "QUILLRACK_HARNESS_FORGET";
 /// A file outside the sandbox that the app must not be able to read.
 const FORBIDDEN: &str = "QUILLRACK_HARNESS_FORBIDDEN";
 
@@ -52,6 +54,9 @@ fn open_only(only: &Path, app: &AppHandle, window: &WebviewWindow, documents: &D
     let data = app.path().app_data_dir().map_err(|error| token_error(std::io::Error::other(error)))?;
     let token = data.join(name).with_extension("token");
 
+    if env::var(FORGET).is_ok_and(|forget| forget == "1") {
+        let _ = fs::remove_file(&token);
+    }
     if let Ok(bytes) = fs::read(&token) {
         // The sandbox must have forgotten the file, or reopening it would prove nothing.
         println!("HARNESS unaided={}", outcome(fs::read(only).map(drop)));

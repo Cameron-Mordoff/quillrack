@@ -20,6 +20,7 @@ name=$(basename "$file")
 trap 'chflags nouchg "$file" 2>/dev/null; rm -rf "$work"' EXIT
 
 failed=0
+forget=
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; failed=1; }
 check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1"; echo "      expected: $3"; echo "      got:      $2"; fi; }
@@ -55,6 +56,7 @@ launch() {
   local scenario=$1 seconds=$2 lock=${3:-} pid
   out="$work/output.txt"
   QUILLRACK_HARNESS_SCENARIO="$scenario" QUILLRACK_HARNESS_ONLY="$file" QUILLRACK_HARNESS_PICK="$pick" \
+    QUILLRACK_HARNESS_FORGET="$forget" \
     QUILLRACK_HARNESS_FORBIDDEN="$root/package.json" "$copy/Contents/MacOS/quillrack-harness" >"$out" 2>&1 &
   pid=$!
   for _ in $(seq 1 $((seconds * 2))); do
@@ -71,6 +73,7 @@ launch() {
 append() { printf '{"kind":"append","files":["%s"],"line":"# %s","pause":%s}' "$name" "$1" "${2:-0}"; }
 saved() { grep -q '"message":"Saved"' "$out"; }
 attributes() { xattr "$file" | sort | tr '\n' ' '; }
+quarantine() { xattr -p com.apple.quarantine "$file" 2>/dev/null || echo none; }
 unmark() { xattr -d com.apple.quarantine "$file" 2>/dev/null; }
 runs() { local message; if message=$("$file" 2>&1); then echo yes; else echo "no: $message"; fi; }
 acl() { ls -le "$file" | tail -n +2; }
@@ -114,7 +117,7 @@ if [ "$pick" = dialog ]; then
   check "the script still runs" "$(runs)" yes
 else
   # CI's grant is not a choice by the user, so macOS may treat this save differently. Step 4 decides.
-  echo "INFO  attributes: $(attributes)"
+  echo "INFO  quarantine mark: $(quarantine)"
   echo "INFO  the script runs: $(runs)"
 fi
 
@@ -155,8 +158,19 @@ unmark
 sign main no-executable
 launch "$(append control)" 30 || true
 if saved; then text+=$'\n# control'; fi
-echo "INFO  without the executable entitlement, saved: $(saved && echo yes || echo no), attributes: $(attributes)"
+echo "INFO  without the executable entitlement, saved: $(saved && echo yes || echo no), quarantine mark: $(quarantine)"
 echo "INFO  the script runs: $(runs)"
+if [ "$pick" = dialog ]; then
+  # The same without a bookmark. This is the case that decides whether the app needs the entitlement.
+  unmark
+  forget=1
+  echo "      >>> Pick the same file once more: $file"
+  launch "$(append picked-again)" 320 || true
+  forget=
+  if saved; then text+=$'\n# picked-again'; fi
+  echo "INFO  the same, picked in the dialog, saved: $(saved && echo yes || echo no), quarantine mark: $(quarantine)"
+  echo "INFO  the script runs: $(runs)"
+fi
 sign main
 
 # Saving a downloaded file must not remove the mark that makes macOS check it.
@@ -164,7 +178,7 @@ mark='0081;00000000;Safari;'
 xattr -w com.apple.quarantine "$mark" "$file"
 launch "$(append downloaded)" 30 || true
 if saved; then text+=$'\n# downloaded'; fi
-echo "INFO  a downloaded file, saved: $(saved && echo yes || echo no), mark before: $mark, after: $(xattr -p com.apple.quarantine "$file" 2>&1)"
+echo "INFO  a downloaded file, saved: $(saved && echo yes || echo no), mark before: $mark, after: $(quarantine)"
 check "contents" "$(cat "$file")" "$text"
 
 # Last, so a slow first launch cannot be mistaken for a missing entitlement.
