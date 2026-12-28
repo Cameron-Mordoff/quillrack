@@ -13,8 +13,11 @@ type Scenario =
    */
   | { kind: 'typing'; files: [string]; pace: number; parseAhead: boolean }
   | { kind: 'roundtrip'; files: string[] }
-  /** Adds `line` at the end and saves. The result holds the message the user would see. */
-  | { kind: 'append'; files: [string]; line: string };
+  /**
+   * Adds `line` at the end and saves. The result holds the message the user would see.
+   * `pause` is how long to wait in ms once the file is open, so the script can change it first.
+   */
+  | { kind: 'append'; files: [string]; line: string; pause: number };
 
 const INSERTS = 200;
 
@@ -181,6 +184,7 @@ async function run(scenario: Scenario): Promise<object> {
 
   if (scenario.kind === 'append') {
     await openFile(scenario.files[0], 300); // Someone may have to pick it in the dialog.
+    await task(scenario.pause);
     const view = editor();
     const insert = `${scenario.line}\n`;
     view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });

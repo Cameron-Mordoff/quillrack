@@ -53,6 +53,8 @@ fn open_only(only: &Path, app: &AppHandle, window: &WebviewWindow, documents: &D
     let token = data.join(name).with_extension("token");
 
     if let Ok(bytes) = fs::read(&token) {
+        // The sandbox must have forgotten the file, or reopening it would prove nothing.
+        println!("HARNESS unaided={}", outcome(fs::read(only).map(drop)));
         let (info, fresh) = documents.reopen(&bytes)?;
         println!("HARNESS reopened=stale:{}", fresh.is_some());
         if let Some(fresh) = fresh {
@@ -100,12 +102,15 @@ pub fn harness_report(report: String) -> Result<(), AppError> {
         .map_err(|source| AppError::Save { name: "result.json".into(), source })
 }
 
-/// Tries what the sandbox should prevent.
-fn report_sandbox() {
-    let outcome = |result: std::io::Result<()>| match result {
+fn outcome(result: std::io::Result<()>) -> String {
+    match result {
         Ok(()) => "ALLOWED".to_owned(),
         Err(error) => format!("denied: {error}"),
-    };
+    }
+}
+
+/// Tries what the sandbox should prevent.
+fn report_sandbox() {
     println!("HARNESS sandbox={}", env::var("APP_SANDBOX_CONTAINER_ID").unwrap_or_default());
     if let Some(path) = env::var_os(FORBIDDEN) {
         println!("HARNESS forbidden={}", outcome(fs::read(path).map(drop)));
