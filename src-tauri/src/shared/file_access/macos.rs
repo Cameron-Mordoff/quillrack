@@ -4,13 +4,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use objc2::rc::Retained;
+use objc2::{rc::Retained, runtime::Bool};
 use objc2_foundation::{
-    NSError, NSFileManager, NSFileManagerItemReplacementOptions, NSSearchPathDirectory,
-    NSSearchPathDomainMask, NSURL, ns_string,
+    NSData, NSError, NSFileManager, NSFileManagerItemReplacementOptions, NSSearchPathDirectory,
+    NSSearchPathDomainMask, NSURL, NSURLBookmarkCreationOptions, NSURLBookmarkResolutionOptions, ns_string,
 };
 
-use super::{FileAccess, ReplaceError};
+use super::{FileAccess, ReplaceError, Restored};
 
 pub struct MacFileAccess;
 
@@ -39,6 +39,55 @@ impl FileAccess for MacFileAccess {
             let _ = fs::remove_dir_all(&folder);
         }
         result
+    }
+
+    /// The sandbox forgets which files the user picked when the app quits. A security-scoped
+    /// bookmark is Apple's way to get that access back.
+    fn remember(&self, path: &Path) -> io::Result<Vec<u8>> {
+        file_url(path)?
+            .bookmarkDataWithOptions_includingResourceValuesForKeys_relativeToURL_error(
+                NSURLBookmarkCreationOptions::WithSecurityScope,
+                None,
+                None,
+            )
+            .map(|bookmark| bookmark.to_vec())
+            .map_err(|error| io_error(&error))
+    }
+
+    fn restore(&self, token: &[u8]) -> io::Result<Restored> {
+        let mut stale = Bool::NO;
+        // SAFETY: `stale` is a valid pointer for the whole call.
+        let url = unsafe {
+            NSURL::URLByResolvingBookmarkData_options_relativeToURL_bookmarkDataIsStale_error(
+                &NSData::with_bytes(token),
+                NSURLBookmarkResolutionOptions::WithSecurityScope,
+                None,
+                &mut stale,
+            )
+        }
+        .map_err(|error| io_error(&error))?;
+        let path = url.to_file_path().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        let access = ScopedAccess::start(url)?;
+        Ok(Restored { path, stale: stale.as_bool(), access: Some(Box::new(access)) })
+    }
+}
+
+/// Access from a bookmark. Each start needs exactly one stop, or the app leaks kernel resources
+/// until it can no longer open files.
+struct ScopedAccess(Retained<NSURL>);
+
+impl ScopedAccess {
+    fn start(url: Retained<NSURL>) -> io::Result<Self> {
+        // SAFETY: the matching stop is in `drop`.
+        let started = unsafe { url.startAccessingSecurityScopedResource() };
+        started.then_some(Self(url)).ok_or_else(|| io::ErrorKind::PermissionDenied.into())
+    }
+}
+
+impl Drop for ScopedAccess {
+    fn drop(&mut self) {
+        // SAFETY: this value exists only if the start succeeded, and it is dropped once.
+        unsafe { self.0.stopAccessingSecurityScopedResource() }
     }
 }
 

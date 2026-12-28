@@ -21,6 +21,30 @@ Repeatable steps for building and releasing Quillrack, and later apps.
 
 `rust-toolchain.toml` pins the Rust version. rustup downloads it on first use.
 
+## Set up a Mac
+
+Needs macOS 15 or later. Full Xcode is not needed for local builds.
+
+```bash
+xcode-select --install
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+Install Node 24 LTS or later from nodejs.org, open a new terminal, then run `npm install` in the repo.
+
+## Check the macOS sandbox
+
+Run this after any change to how files are opened, saved or remembered, and on each new macOS version:
+
+```bash
+npm run build:sandbox
+npm run mac:sandbox
+```
+
+The script makes a test file in a new folder in your home folder and asks you to pick it in the open dialog. It then checks that the app can save it, reopen it after a restart without a dialog, and leave it unchanged when a save fails. The app refuses any other file, and the folder is removed at the end.
+
+CI runs the same check with `-- --auto`. An entitlement then grants that one file, because nobody is there to use the dialog. So CI does not prove that a file picked in the dialog works. Only a run on a real Mac does.
+
 ## Which build to use
 
 | Need | Command |

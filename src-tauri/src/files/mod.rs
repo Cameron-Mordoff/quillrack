@@ -9,8 +9,7 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 
-use store::DocumentInfo;
-pub use store::Documents;
+pub use store::{DocumentInfo, Documents};
 
 use crate::error::AppError;
 
@@ -22,8 +21,8 @@ pub fn open_document(
     documents: State<'_, Documents>,
 ) -> Result<Option<DocumentInfo>, AppError> {
     #[cfg(feature = "harness")]
-    if let Some(picked) = crate::harness::pick() {
-        return picked.map(|path| documents.open(&path)).transpose();
+    if let Some(opened) = crate::harness::open(&app, &window, &documents) {
+        return opened;
     }
 
     let picked = app.dialog().file().set_parent(&window).blocking_pick_file();

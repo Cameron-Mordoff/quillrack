@@ -9,6 +9,9 @@ pub enum AppError {
     #[error("\"{name}\" could not be opened: {source}")]
     Open { name: String, source: io::Error },
 
+    #[error("A file from last time could not be reopened. Open it again to continue: {source}")]
+    Reopen { source: io::Error },
+
     #[error("\"{name}\" is {size_mb} MB. This version opens files up to {limit_mb} MB.")]
     TooLarge { name: String, size_mb: u64, limit_mb: u64 },
 
@@ -45,6 +48,7 @@ impl AppError {
     fn code(&self) -> &'static str {
         match self {
             Self::Open { .. } => "open",
+            Self::Reopen { .. } => "reopen",
             Self::TooLarge { .. } => "tooLarge",
             Self::Save { .. } => "save",
             Self::Displaced { .. } => "displaced",

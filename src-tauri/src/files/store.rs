@@ -30,6 +30,8 @@ struct OpenDocument {
     on_disk: Hash,
     /// Held only until the editor collects it.
     contents: Option<Vec<u8>>,
+    /// Keeps a reopened file accessible in the macOS sandbox until the document is closed.
+    _access: Option<Box<dyn Send>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -65,6 +67,28 @@ impl Documents {
     }
 
     pub fn open(&self, path: &Path) -> Result<DocumentInfo, AppError> {
+        self.open_with(path, None)
+    }
+
+    /// A token for `reopen`, to keep until the next start.
+    // Only the harness and tests use this pair until Phase 1 reopens files at startup.
+    #[cfg_attr(not(feature = "harness"), allow(dead_code))]
+    pub fn remember(&self, id: u32) -> Result<Vec<u8>, AppError> {
+        let open = self.lock();
+        let document = open.documents.get(&id).ok_or(AppError::NotOpen)?;
+        self.access.remember(&document.path).map_err(|source| AppError::Reopen { source })
+    }
+
+    /// Opens a file from an earlier run. Also returns a new token if the old one is out of date.
+    #[cfg_attr(not(feature = "harness"), allow(dead_code))]
+    pub fn reopen(&self, token: &[u8]) -> Result<(DocumentInfo, Option<Vec<u8>>), AppError> {
+        let restored = self.access.restore(token).map_err(|source| AppError::Reopen { source })?;
+        let info = self.open_with(&restored.path, restored.access)?;
+        let token = restored.stale.then(|| self.remember(info.id)).transpose()?;
+        Ok((info, token))
+    }
+
+    fn open_with(&self, path: &Path, access: Option<Box<dyn Send>>) -> Result<DocumentInfo, AppError> {
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
         let failed = |source| AppError::Open { name: name.clone(), source };
 
@@ -91,6 +115,7 @@ impl Documents {
             format,
             on_disk: Sha256::digest(&contents).into(),
             contents: Some(contents),
+            _access: access,
         };
         open.documents.insert(info.id, document);
         Ok(info)
@@ -220,6 +245,33 @@ mod tests {
             assert_eq!(attempts.load(Ordering::Relaxed), attempt);
         }
         assert_eq!(fs::read(&path).unwrap(), b"old\n");
+    }
+
+    #[test]
+    fn a_remembered_file_reopens_after_a_save_and_a_restart() {
+        let (_dir, path) = file_with(b"one\n");
+        let before = documents();
+        let id = before.open(&path).unwrap().id;
+        let token = before.remember(id).unwrap();
+        before.save(id, b"two\n").unwrap();
+        drop(before);
+
+        let after = documents();
+        let (info, _) = after.reopen(&token).unwrap();
+        assert_eq!(after.take_contents(info.id).unwrap(), b"two\n");
+        assert!(after.save(info.id, b"three\n").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"three\n");
+    }
+
+    #[test]
+    fn reopening_a_deleted_file_is_an_error() {
+        let (_dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = documents.open(&path).unwrap().id;
+        let token = documents.remember(id).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(documents.reopen(&token).is_err());
+        assert!(!path.exists());
     }
 
     #[test]
