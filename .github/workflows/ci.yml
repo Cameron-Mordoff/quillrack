@@ -106,6 +106,12 @@ jobs:
       - name: Open, save and reopen a file inside the App Sandbox
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run mac:sandbox -- --auto
+      # Only checks that measuring works. The numbers from a CI machine mean nothing.
+      - name: Run one short benchmark
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          node scripts/gen-bench-files.mjs
+          npm run bench -- open json-10mb.json 1
 
   macos-universal:
     name: macOS universal build

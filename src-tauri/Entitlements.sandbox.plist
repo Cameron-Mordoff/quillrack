@@ -10,7 +10,10 @@
     <!-- Reopening those files after a restart. -->
     <key>com.apple.security.files.bookmarks.app-scope</key>
     <true/>
-    <!-- Reportedly needed for the web view to draw local content. The app makes no connections. -->
+    <!-- Without this, macOS quarantines every saved file, and a saved shell script no longer runs. -->
+    <key>com.apple.security.files.user-selected.executable</key>
+    <true/>
+    <!-- Without this, the web view stays blank even for local content. The app makes no connections. -->
     <key>com.apple.security.network.client</key>
     <true/>
 </dict>

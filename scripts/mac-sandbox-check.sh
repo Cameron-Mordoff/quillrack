@@ -26,10 +26,9 @@ check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1"; echo "      expect
 contains() { if grep -q -- "$2" "$out"; then pass "$1"; else fail "$1"; sed 's/^/      /' "$out"; fi; }
 buddy() { /usr/libexec/PlistBuddy -c "$1" "$2"; }
 
-# Usage: sign <variant> [grant|executable]
+# Usage: sign <variant> [grant]
 # Signs a copy of the app. The variants have their own identifiers, so they do not share a container.
-#   grant       lets the app use the test file without a dialog. For the first launch in CI only.
-#   executable  adds the entitlement for writing executable files.
+#   grant  lets the app use the test file without a dialog. For the first launch in CI only.
 sign() {
   local variant=$1 extra=${2:-} plist="$work/$1.plist"
   copy="$work/$variant.app"
@@ -37,7 +36,6 @@ sign() {
   if [ ! -d "$copy" ]; then ditto "$app" "$copy"; fi
   cp "$root/src-tauri/Entitlements.sandbox.plist" "$plist"
   if [ "$variant" = no-network ]; then buddy 'Delete :com.apple.security.network.client' "$plist"; fi
-  if [ "$extra" = executable ]; then buddy 'Add :com.apple.security.files.user-selected.executable bool true' "$plist"; fi
   if [ "$extra" = grant ]; then
     local key=':com.apple.security.temporary-exception.files.absolute-path.read-write'
     buddy "Add $key array" "$plist"
@@ -78,7 +76,7 @@ startup='{"kind":"startup","files":[]}'
 echo "Quillrack sandbox check, $(date '+%Y-%m-%d %H:%M')"
 echo "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m), file chosen by: $pick"
 echo
-# A shell script, because the sandbox marks saved files in a way that can stop them from running.
+# A shell script, because macOS can mark files saved in the sandbox so that they no longer run.
 text=$'#!/bin/sh\nexit 0'
 printf '%s\n' "$text" >"$file"
 chmod 750 "$file"
@@ -86,8 +84,8 @@ chmod +a 'everyone allow read' "$file"
 xattr -w com.example.note kept "$file"
 acl_before=$(acl)
 echo "INFO  Gatekeeper: $(spctl --status 2>&1)"
-echo "INFO  attributes: $(attributes)"
-echo "INFO  the script runs: $(runs)"
+attributes_before=$(attributes)
+check "the test script runs before the app touches it" "$(runs)" yes
 
 echo "1. The sandbox is on"
 if [ "$pick" = auto ]; then sign main grant; else sign main; fi && pass "signed" || fail "signed"
@@ -108,8 +106,8 @@ check "contents" "$(cat "$file")" "$text"
 check "permissions" "$(stat -f %Lp "$file")" 750
 check "access control list" "$(acl)" "$acl_before"
 check "extended attribute" "$(xattr -p com.example.note "$file" 2>&1)" kept
-echo "INFO  attributes: $(attributes)"
-echo "INFO  the script runs: $(runs)"
+check "no attributes were added" "$(attributes)" "$attributes_before"
+check "the script still runs" "$(runs)" yes
 
 echo "3. A save that fails, after a restart"
 # From here on nothing but the bookmark gives access to the file.
@@ -141,12 +139,12 @@ launch "$(append locked)" 30 || true
 chflags nouchg "$file"
 if grep -q '^HARNESS reopened=' "$out"; then echo "INFO  a file that is already locked reopens: yes"; else echo "INFO  a file that is already locked reopens: no"; fi
 
-xattr -d com.apple.quarantine "$file" 2>/dev/null
-sign main executable
-launch "$(append executable)" 30 || true
-if saved; then text+=$'\n# executable'; fi
-echo "INFO  with the executable entitlement, saved: $(saved && echo yes || echo no), attributes: $(attributes)"
-echo "INFO  the script runs: $(runs)"
+# Saving a downloaded file must not remove the mark that makes macOS check it.
+mark='0081;00000000;Safari;'
+xattr -w com.apple.quarantine "$mark" "$file"
+launch "$(append downloaded)" 30 || true
+if saved; then text+=$'\n# downloaded'; fi
+echo "INFO  a downloaded file, saved: $(saved && echo yes || echo no), mark before: $mark, after: $(xattr -p com.apple.quarantine "$file" 2>&1)"
 check "contents" "$(cat "$file")" "$text"
 
 # Last, so a slow first launch cannot be mistaken for a missing entitlement.
