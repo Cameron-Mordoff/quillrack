@@ -14,7 +14,8 @@
     "tauri": "tauri",
     "build:harness": "tauri build --no-bundle --features harness --config src-tauri/tauri.harness.conf.json",
     "bench": "node scripts/bench.mjs",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "licenses": "node scripts/check-npm-licenses.mjs"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.2",

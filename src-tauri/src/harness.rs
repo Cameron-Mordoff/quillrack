@@ -31,9 +31,20 @@ pub fn harness_scenario() -> Option<String> {
 }
 
 /// Writes the result where scripts/harness.mjs waits for it. The rename makes it appear complete.
+/// Without a folder it goes to standard output, which works inside the macOS sandbox too.
 #[tauri::command]
 pub fn harness_report(report: String) -> Result<(), AppError> {
-    let Some(dir) = env::var_os(DIR).map(PathBuf::from) else { return Ok(()) };
+    let Some(dir) = env::var_os(DIR).map(PathBuf::from) else {
+        println!("HARNESS sandbox={}", env::var("APP_SANDBOX_CONTAINER_ID").unwrap_or_default());
+        if let Some(path) = env::var_os("QUILLRACK_HARNESS_FORBIDDEN") {
+            match fs::read(path) {
+                Ok(_) => println!("HARNESS forbidden=ALLOWED"),
+                Err(error) => println!("HARNESS forbidden=denied: {error}"),
+            }
+        }
+        println!("HARNESS report={report}");
+        return Ok(());
+    };
     let (partial, done) = (dir.join("result.partial"), dir.join("result.json"));
     fs::write(&partial, report)
         .and_then(|()| fs::rename(&partial, &done))
