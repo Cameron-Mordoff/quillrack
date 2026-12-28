@@ -129,11 +129,23 @@ mod tests {
     #[test]
     fn keeps_acl() {
         let (_dir, path) = file_with("old");
-        run("chmod", &["+a", "everyone deny delete"], &path);
+        run("chmod", &["+a", "everyone allow read"], &path);
         let before = acl(&path);
         assert_eq!(before.len(), 1);
         MacFileAccess.replace(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
         assert_eq!(acl(&path), before);
+    }
+
+    /// Swapping in a new file counts as deleting the old one, so macOS refuses.
+    #[test]
+    fn file_that_may_not_be_deleted_is_refused_and_unchanged() {
+        let (_dir, path) = file_with("old");
+        run("chmod", &["+a", "everyone deny delete"], &path);
+        let result = MacFileAccess.replace(&path, b"new");
+        run("chmod", &["-N"], &path);
+        assert!(matches!(result, Err(ReplaceError::Unchanged(_))));
+        assert_eq!(fs::read(&path).unwrap(), b"old");
     }
 
     #[test]

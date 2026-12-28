@@ -95,11 +95,14 @@ jobs:
       - run: npm ci
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      # The app checks run even if a unit test failed, so one run shows every problem.
       - name: Round-trip every fixture in the real app
+        if: ${{ !cancelled() }}
         run: |
           npm run build:harness -- --debug
           npm run e2e
       - name: Launch inside the App Sandbox
+        if: ${{ !cancelled() }}
         run: |
           npm run tauri build -- --debug --bundles app --features harness \
             --config src-tauri/tauri.harness.conf.json --config src-tauri/tauri.sandbox.conf.json
