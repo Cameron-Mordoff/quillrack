@@ -143,9 +143,10 @@ Handle these in the design. They are expensive to add later.
 4. **Temp-file-and-rename saves have side effects.** They can break symlinks and drop permissions, ACLs, extended attributes or alternate data streams. Preserve these, or fall back to an in-place write with a backup. On Windows, always give `ReplaceFileW` a backup name: without one, a failure can remove the original. Apple does not document whether its replacement API keeps ACLs and extended attributes, so test it. Replacing a file also breaks its hard links, and a temp file beside a restricted file briefly has the folder's permissions, not the file's. Phase 1 must handle both. Test network shares and cloud-synced folders.
 5. **Files change while open.** Check the file again immediately before saving, not only through the watcher.
 6. **Recovery data is sensitive.** Unsaved tabs may hold passwords or tokens. Store them in the per-user app data folder with user-only permissions, delete them when a tab is discarded, and offer a setting to turn recovery off. Document that they are not encrypted.
-7. **Large files.** Start with these limits, then adjust from Phase 0 measurements:
-   - Up to 20 MB: everything on
-   - 20 to 100 MB: highlighting, wrapping and folding off by default
+7. **Large files.** Highlighting is the slow part, not the file size. The first limit comes from `docs/measurements/phase-0.md`; the others still need measuring:
+   - Up to 2 MB: everything on
+   - 2 to 20 MB: highlighting off by default, with one click to turn it on
+   - 20 to 100 MB: wrapping and folding off by default too
    - Over 100 MB: read-only viewer that reads chunks through Rust
    - Very long lines can be slower than large files, so size alone is not a safe limit
 8. **Two regex engines.** The editor uses JavaScript regex. Rust's `regex` crate has no lookaround or backreferences. Choose an approach for folder search that supports both, and test that shared patterns match identically.

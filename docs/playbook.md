@@ -31,9 +31,22 @@ Repeatable steps for building and releasing Quillrack, and later apps.
 
 Never measure performance on a debug build.
 
-## Automated UI tests
+## Automated UI tests and benchmarks
 
-Build with `--features harness` and set `QUILLRACK_HARNESS_DIR` to a new temp folder. The app then takes the name of the file to open from a file called `pick` in that folder, and refuses anything outside it. Never automate the real open dialog, because a mistake there can edit your own files. Never enable this feature in a release build.
+These run inside a special build of the app, called `quillrack-harness`:
+
+```powershell
+npm run build:harness
+npm run e2e
+npm run bench -- startup
+npm run bench -- typing json-10mb.json
+```
+
+- `npm run e2e` opens, edits, undoes and saves every file in `test-fixtures/`, then compares the bytes on disk. For this test only, `HARNESS_PROFILE=debug` with `npm run build:harness -- --debug` is much quicker to build.
+- Run `node scripts/gen-bench-files.mjs` once before the first benchmark. The options are listed in `scripts/bench.mjs`.
+- Benchmark one scenario at a time, with nothing else running and the window visible. Hidden windows are not drawn, so the timings would be wrong.
+- Never automate the real open dialog, because a mistake there can edit your own files. The harness build takes file names from a new temp folder instead, and refuses anything outside it.
+- Never ship a build made with the `harness` feature.
 
 ## Mistakes to avoid
 
