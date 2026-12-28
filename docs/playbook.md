@@ -31,6 +31,10 @@ Repeatable steps for building and releasing Quillrack, and later apps.
 
 Never measure performance on a debug build.
 
+## Automated UI tests
+
+Build with `--features harness` and set `QUILLRACK_HARNESS_DIR` to a new temp folder. The app then takes the name of the file to open from a file called `pick` in that folder, and refuses anything outside it. Never automate the real open dialog, because a mistake there can edit your own files. Never enable this feature in a release build.
+
 ## Mistakes to avoid
 
 - **Content security policy and CodeMirror.** CodeMirror adds its own style tag at run time, which a strict policy blocks. Tauri puts a nonce on the inline style tag in `index.html`, and `src/lib/editor/setup.ts` passes that nonce to CodeMirror. Do not add `'unsafe-inline'`, and do not remove that tag.
