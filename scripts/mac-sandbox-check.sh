@@ -26,9 +26,10 @@ check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1"; echo "      expect
 contains() { if grep -q -- "$2" "$out"; then pass "$1"; else fail "$1"; sed 's/^/      /' "$out"; fi; }
 buddy() { /usr/libexec/PlistBuddy -c "$1" "$2"; }
 
-# Usage: sign <variant> [grant]
+# Usage: sign <variant> [grant|no-executable]
 # Signs a copy of the app. The variants have their own identifiers, so they do not share a container.
-#   grant  lets the app use the test file without a dialog. For the first launch in CI only.
+#   grant          lets the app use the test file without a dialog. For the first launch in CI only.
+#   no-executable  leaves out the entitlement for writing executable files.
 sign() {
   local variant=$1 extra=${2:-} plist="$work/$1.plist"
   copy="$work/$variant.app"
@@ -36,6 +37,7 @@ sign() {
   if [ ! -d "$copy" ]; then ditto "$app" "$copy"; fi
   cp "$root/src-tauri/Entitlements.sandbox.plist" "$plist"
   if [ "$variant" = no-network ]; then buddy 'Delete :com.apple.security.network.client' "$plist"; fi
+  if [ "$extra" = no-executable ]; then buddy 'Delete :com.apple.security.files.user-selected.executable' "$plist"; fi
   if [ "$extra" = grant ]; then
     local key=':com.apple.security.temporary-exception.files.absolute-path.read-write'
     buddy "Add $key array" "$plist"
@@ -69,6 +71,7 @@ launch() {
 append() { printf '{"kind":"append","files":["%s"],"line":"# %s","pause":%s}' "$name" "$1" "${2:-0}"; }
 saved() { grep -q '"message":"Saved"' "$out"; }
 attributes() { xattr "$file" | sort | tr '\n' ' '; }
+unmark() { xattr -d com.apple.quarantine "$file" 2>/dev/null; }
 runs() { local message; if message=$("$file" 2>&1); then echo yes; else echo "no: $message"; fi; }
 acl() { ls -le "$file" | tail -n +2; }
 startup='{"kind":"startup","files":[]}'
@@ -106,8 +109,14 @@ check "contents" "$(cat "$file")" "$text"
 check "permissions" "$(stat -f %Lp "$file")" 750
 check "access control list" "$(acl)" "$acl_before"
 check "extended attribute" "$(xattr -p com.example.note "$file" 2>&1)" kept
-check "no attributes were added" "$(attributes)" "$attributes_before"
-check "the script still runs" "$(runs)" yes
+if [ "$pick" = dialog ]; then
+  check "no attributes were added" "$(attributes)" "$attributes_before"
+  check "the script still runs" "$(runs)" yes
+else
+  # CI's grant is not a choice by the user, so macOS may treat this save differently. Step 4 decides.
+  echo "INFO  attributes: $(attributes)"
+  echo "INFO  the script runs: $(runs)"
+fi
 
 echo "3. A save that fails, after a restart"
 # From here on nothing but the bookmark gives access to the file.
@@ -120,12 +129,15 @@ contains "the app says the save failed" 'was not saved. The file on disk is unch
 check "contents are unchanged" "$(cat "$file")" "$text"
 
 echo "4. Save after another restart"
+unmark # So that a mark from an earlier save is not counted here.
 launch "$(append third)" 40 || true
 text+=$'\n# third'
 contains "the sandbox had forgotten the file" '^HARNESS unaided=denied'
 contains "the app reopened the file without a dialog" '^HARNESS reopened='
 contains "the app saved the file" '"message":"Saved"'
 check "contents" "$(cat "$file")" "$text"
+check "no attributes were added" "$(attributes)" "$attributes_before"
+check "the script still runs" "$(runs)" yes
 grep '^HARNESS reopened=' "$out" | sed 's/^HARNESS reopened=/INFO  bookmark /'
 
 echo "5. For information"
@@ -138,6 +150,14 @@ chflags uchg "$file"
 launch "$(append locked)" 30 || true
 chflags nouchg "$file"
 if grep -q '^HARNESS reopened=' "$out"; then echo "INFO  a file that is already locked reopens: yes"; else echo "INFO  a file that is already locked reopens: no"; fi
+
+unmark
+sign main no-executable
+launch "$(append control)" 30 || true
+if saved; then text+=$'\n# control'; fi
+echo "INFO  without the executable entitlement, saved: $(saved && echo yes || echo no), attributes: $(attributes)"
+echo "INFO  the script runs: $(runs)"
+sign main
 
 # Saving a downloaded file must not remove the mark that makes macOS check it.
 mark='0081;00000000;Safari;'
