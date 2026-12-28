@@ -1,6 +1,6 @@
 # Quillrack: project handoff
 
-Status: nothing built yet. Prepared December 27, 2026.
+Status: Phase 0 in progress. Prepared December 27, 2026.
 Place this file at `docs/HANDOFF.md`. `CLAUDE.md` goes in the repo root.
 
 ## 1. What this is
@@ -100,7 +100,7 @@ VS Code already does these well, and they are how small editors become slow ones
 | UI | Svelte 5 + TypeScript | Small runtime, little boilerplate |
 
 **Alternatives considered**
-- *Electron + Monaco:* the most predictable rendering, but it ships a browser and amounts to rebuilding VS Code.
+- *Electron + Monaco:* the most predictable rendering, but it ships a browser and amounts to rebuilding VS Code. If Phase 0 rules out Tauri, use Electron with CodeMirror instead, which keeps the frontend.
 - *Qt + Scintilla:* closest to Notepad++ and the strongest on huge files, but means C++ and slower iteration.
 - *Two native apps:* best feel, double the work.
 
@@ -108,7 +108,7 @@ VS Code already does these well, and they are how small editors become slow ones
 
 Phase 0 tests this choice before we commit to it.
 
-**Versions checked December 27, 2026:** Tauri 2.13.1, CodeMirror state 6.7.6, Svelte 5.63.0, Vite 8.4.6, TypeScript 7.1.2, Vitest 5.1.2. A Tauri 3 alpha exists; do not use it. Commit both lockfiles.
+**Versions checked December 27, 2026:** Tauri 2.13.1, CodeMirror state 6.7.6, Svelte 5.63.0, Vite 8.4.6, TypeScript 7.1.2 (the project uses 6.x, see `docs/playbook.md`), Vitest 5.1.2. A Tauri 3 alpha exists; do not use it. Commit both lockfiles.
 
 ### Suggested layout
 
@@ -137,16 +137,17 @@ quillrack/
 
 Handle these in the design. They are expensive to add later.
 
-1. **CodeMirror normalizes line endings.** A document containing `a\r\nb\nc` comes back with `\n` everywhere. Record the original endings at open. For mixed files, preserve each unedited line's ending, or ask before normalizing. Never change them silently.
+1. **CodeMirror normalizes line endings.** A document containing `a\r\nb\nc` comes back with `\n` everywhere. It also treats a lone `\r` as a line break. Record the original endings at open. For mixed files, preserve each unedited line's ending, or ask before normalizing. Never change them silently.
 2. **`encoding_rs` decodes UTF-16 but does not encode to it.** Write UTF-16 output ourselves, with tests.
 3. **Encoding detection is a guess.** Check for a BOM, then strict UTF-8, then use a detector. If decoding was lossy, warn and block a normal save. If a character cannot be written in the target encoding, stop and show where it is.
-4. **Temp-file-and-rename saves have side effects.** They can break symlinks and drop permissions, ACLs, extended attributes or alternate data streams. Preserve these, or fall back to an in-place write with a backup. Test network shares and cloud-synced folders.
+4. **Temp-file-and-rename saves have side effects.** They can break symlinks and drop permissions, ACLs, extended attributes or alternate data streams. Preserve these, or fall back to an in-place write with a backup. On Windows, always give `ReplaceFileW` a backup name: without one, a failure can remove the original. Apple does not document whether its replacement API keeps ACLs and extended attributes, so test it. Test network shares and cloud-synced folders.
 5. **Files change while open.** Check the file again immediately before saving, not only through the watcher.
 6. **Recovery data is sensitive.** Unsaved tabs may hold passwords or tokens. Store them in the per-user app data folder with user-only permissions, delete them when a tab is discarded, and offer a setting to turn recovery off. Document that they are not encrypted.
 7. **Large files.** Start with these limits, then adjust from Phase 0 measurements:
    - Up to 20 MB: everything on
    - 20 to 100 MB: highlighting, wrapping and folding off by default
    - Over 100 MB: read-only viewer that reads chunks through Rust
+   - Very long lines can be slower than large files, so size alone is not a safe limit
 8. **Two regex engines.** The editor uses JavaScript regex. Rust's `regex` crate has no lookaround or backreferences. Choose an approach for folder search that supports both, and test that shared patterns match identically.
 9. **Runaway regex.** A bad pattern can freeze the window. Run whole-document searches where they can be cancelled.
 10. **YAML formatting can destroy comments.** Ship validation first. Add formatting only if comments, anchors and quoting survive.
@@ -185,7 +186,7 @@ Measure on release builds and record the hardware. These are goals, not results.
 - Strict content security policy with no remote content
 - Minimal Tauri capabilities; no broad filesystem or shell permissions
 - Validate every path and argument in Rust
-- `cargo audit` and `npm audit` in CI
+- `cargo deny` (advisories and licenses) and `npm audit` in CI
 - Signed updates in direct-download builds, with the update key kept out of the repo
 
 ## 9. Selling it: stores and sandbox
@@ -201,7 +202,7 @@ Rules checked December 27, 2026. Recheck them before Phase 5.
 | No root access | No administrator save in store builds |
 | No added code after review | No downloadable plugins or grammars that contain code |
 | No license keys | Paid unlocks use Apple's in-app purchase |
-| Public APIs only | Do not enable Tauri's `macos-private-api` |
+| Public APIs only | Do not enable Tauri's `macos-private-api` or `devtools` features in release builds |
 | More than a repackaged website | Native menus, dialogs, shortcuts and file handling matter |
 
 ### Design for the sandbox now
@@ -210,6 +211,8 @@ Rules checked December 27, 2026. Recheck them before Phase 5.
 - **Safe saves:** permission to one file does not include its folder, so a temp file beside it can fail. Use Apple's file-replacement API on macOS.
 - **Folder search:** only works in folders the user has picked.
 - **Command line:** a path passed as an argument grants no access. Open files through the system (`open -a`) in store builds.
+- **Network entitlement:** a sandboxed web view reportedly stays blank without `com.apple.security.network.client`, even for local content. The "no network" promise then rests on the content security policy and on having no network code. Phase 0 tests this.
+- **Bookmarks:** Tauri 2 has no support for security-scoped bookmarks, so we write that part.
 - Put all of this behind one Rust interface, `FileAccess`, with sandboxed and unrestricted versions.
 
 ### Builds
@@ -225,7 +228,7 @@ One codebase, with a build flag for each channel:
 ### Costs
 
 - **Apple:** $99 per year. Not needed until Phase 5. The Small Business Program reduces Apple's commission to 15%; it requires enrollment.
-- **Microsoft:** registration is free for individuals, and the store signs MSIX packages at no charge. Its commission on apps was reported as 15%.
+- **Microsoft:** registration is free for individuals, and the store signs MSIX packages at no charge. Tauri does not build MSIX, so that needs its own packaging step. EXE and MSI submissions need our own certificate. Its commission on apps was reported as 15%.
 - **Break-even:** at $9.99 with a 15% commission, about 12 Mac sales a year cover Apple's fee, before tax.
 
 ### Pricing
@@ -234,7 +237,7 @@ Undecided. Starting suggestion: free core editor with a one-time unlock for the 
 
 ### Protect the right to sell
 
-- Permissive licenses only (MIT, Apache-2.0, BSD, ISC, Zlib and similar). MPL needs a decision; GPL, LGPL and AGPL are out. Enforce in CI with `cargo deny` and an npm license check.
+- Permissive licenses only (MIT, Apache-2.0, BSD, ISC, Zlib and similar). MPL is limited to the packages named in `docs/decisions/0002-license-policy.md`; GPL, LGPL and AGPL are out. Enforce in CI with `cargo deny` and an npm license check.
 - Generate a third-party notices file for the About window.
 - Keep the project off employer accounts, devices, time and data.
 - Check trademarks, both stores and domains for the name before Phase 5.
@@ -301,11 +304,11 @@ Suggested defaults apply until Cameron decides.
 
 | Question | Default |
 |---|---|
-| Is the Mac Apple Silicon or Intel, and which macOS version? | Check in Phase 0; ship a universal build |
+| Is the Mac Apple Silicon or Intel, and which macOS version? | Decided: Apple Silicon, macOS 26 or later; ship a universal build |
 | Offer a direct download as well as the stores? | Decide in Phase 5 |
 | Pricing? | Free core with a one-time toolkit unlock |
-| Oldest supported systems? | Windows 11 and macOS 14 |
-| App identifier? | Placeholder `dev.quillrack.app`; settle before registering with either store, since it is hard to change later |
+| Oldest supported systems? | Decided: Windows 11 and macOS 15 (`docs/decisions/0003-identifier-and-minimum-os.md`) |
+| App identifier? | Decided: `dev.quillrack.editor` (same record); can change until registered with a store |
 
 ## 14. Kickoff prompt
 
