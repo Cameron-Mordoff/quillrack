@@ -26,6 +26,7 @@ Keep this list correct as scripts are added.
 - `cargo test --manifest-path src-tauri/Cargo.toml` - Rust tests
 - `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` - Rust lint
 - `npm run licenses` - npm license check
+- `npm run icons` - app icon files from the SVGs in `src-tauri/icons`
 - `npm run build:harness` - release build with the test harness, needed by the next three
 - `npm run e2e` - open, edit and save every fixture in the real app
 - `npm run bench:all` - all benchmarks; `npm run bench` runs one

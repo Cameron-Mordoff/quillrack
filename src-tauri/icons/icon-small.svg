@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- For 16 to 32 px: no slots, a solid nib, and ring edges that fall on whole pixels at 16 and 32. -->
+  <rect width="1024" height="1024" rx="200" fill="#24415f"/>
+  <g transform="translate(-107 -107) scale(1.1466)">
+    <mask id="cut">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <path transform="rotate(-45)" stroke="#000" stroke-width="88" stroke-linejoin="round" d="M-62 846H62V950L90 1073 0 1222-90 1073-62 950Z"/>
+    </mask>
+    <path mask="url(#cut)" fill="#fff" fill-rule="evenodd" d="M371 205H653A166 166 0 0 1 819 371V653A166 166 0 0 1 653 819H371A166 166 0 0 1 205 653V371A166 166 0 0 1 371 205ZM371 317A54 54 0 0 0 317 371V653A54 54 0 0 0 371 707H653A54 54 0 0 0 707 653V371A54 54 0 0 0 653 317Z"/>
+    <path transform="rotate(-45)" fill="#f2b84b" d="M-62 846H62V950L90 1073 0 1222-90 1073-62 950Z"/>
+  </g>
+</svg>

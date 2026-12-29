@@ -84,4 +84,4 @@ npm run shortcuts
 - **Saved scripts in the sandbox.** macOS adds a quarantine mark (`0082`) to every file that a sandboxed app saves. A saved shell script still runs from the terminal, so leave out the `files.user-selected.executable` entitlement. It avoids the mark, but a developer [reported an App Store rejection](https://developer.apple.com/forums/thread/115610) for it.
 - **Lower case drive letter on Windows.** Vitest fails with `Cannot read properties of undefined (reading 'config')` if the terminal's folder starts with `c:\` instead of `C:\`. Run `cd C:\src\quillrack` first.
 - **Browser shortcuts.** WebView2 reloads the page on F5 and Ctrl+R by default, which would lose unsaved text. `browserAcceleratorKeys` is off in `tauri.conf.json` to prevent that.
-- **App icons.** `npm run tauri icon` also creates iOS, Android and Microsoft Store images. Keep only the five files listed in `tauri.conf.json`.
+- **App icons.** Edit the SVGs in `src-tauri/icons`, then run `npm run icons`. It uses a simpler drawing for 16 to 32 px and Apple's margins for macOS. `npm run tauri icon` alone would do neither, and it adds iOS, Android and Microsoft Store images.
