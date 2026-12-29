@@ -5,7 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{
+    AppHandle, Manager, WebviewWindow,
+    ipc::Channel,
+    menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
+};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
@@ -100,6 +104,27 @@ pub fn harness_report(report: String) -> Result<(), AppError> {
     fs::write(&partial, report)
         .and_then(|()| fs::rename(&partial, &done))
         .map_err(|source| AppError::Save { name: "result.json".into(), source })
+}
+
+/// Adds a native menu with one item per `(id, shortcut)`, and reports the ID of each item that runs.
+#[tauri::command(async)]
+pub fn harness_menu(
+    app: AppHandle,
+    items: Vec<(String, String)>,
+    ran: Channel<String>,
+) -> Result<(), String> {
+    let build = || {
+        let mut test = SubmenuBuilder::new(&app, "Test");
+        for (id, shortcut) in &items {
+            test = test.item(&MenuItemBuilder::with_id(id, id).accelerator(shortcut).build(&app)?);
+        }
+        app.set_menu(MenuBuilder::new(&app).item(&test.build()?).build()?)
+    };
+    build().map_err(|error| error.to_string())?;
+    app.on_menu_event(move |_, event| {
+        let _ = ran.send(event.id().0.clone());
+    });
+    Ok(())
 }
 
 fn outcome(result: std::io::Result<()>) -> String {

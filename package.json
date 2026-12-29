@@ -18,6 +18,7 @@
     "bench": "node scripts/bench.mjs",
     "bench:all": "node scripts/bench-all.mjs",
     "e2e": "node scripts/e2e.mjs",
+    "shortcuts": "node scripts/shortcuts.mjs",
     "licenses": "node scripts/check-npm-licenses.mjs"
   },
   "devDependencies": {
