@@ -3,6 +3,7 @@ import { undo } from '@codemirror/commands';
 import { forceParsing, syntaxTreeAvailable } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { invoke } from '@tauri-apps/api/core';
+import { testShortcuts } from './harness-shortcuts';
 
 type Scenario =
   | { kind: 'startup' }
@@ -13,6 +14,8 @@ type Scenario =
    */
   | { kind: 'typing'; files: [string]; pace: number; parseAhead: boolean }
   | { kind: 'roundtrip'; files: string[] }
+  /** Asks someone to press shortcuts. */
+  | { kind: 'shortcuts' }
   /**
    * Adds `line` at the end and saves. The result holds the message the user would see.
    * `pause` is how long to wait in ms once the file is open, so the script can change it first.
@@ -181,6 +184,8 @@ async function run(scenario: Scenario): Promise<object> {
   if (scenario.kind === 'startup') return {};
 
   if (scenario.kind === 'roundtrip') return roundTrip(scenario.files);
+
+  if (scenario.kind === 'shortcuts') return testShortcuts(editor());
 
   if (scenario.kind === 'append') {
     await openFile(scenario.files[0], 300); // Someone may have to pick it in the dialog.

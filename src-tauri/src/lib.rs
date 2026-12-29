@@ -17,6 +17,8 @@ pub fn run() {
             harness::harness_scenario,
             #[cfg(feature = "harness")]
             harness::harness_report,
+            #[cfg(feature = "harness")]
+            harness::harness_menu,
         ])
         .run(tauri::generate_context!());
 

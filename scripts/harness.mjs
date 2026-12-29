@@ -13,9 +13,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * `files` maps the name to open to the file to copy. `inspect` runs while the app is still open
- * and gets the folder and the process ID.
+ * and gets the folder and the process ID. `seconds` is how long the scenario may take.
  */
-export async function runScenario(scenario, files = {}, inspect = () => ({})) {
+export async function runScenario(scenario, files = {}, inspect = () => ({}), seconds = 60) {
   if (!existsSync(app)) throw new Error('Build it first: npm run build:harness');
   const dir = mkdtempSync(join(tmpdir(), 'quillrack-harness-'));
   for (const [target, source] of Object.entries(files)) copyFileSync(source, join(dir, target));
@@ -31,7 +31,7 @@ export async function runScenario(scenario, files = {}, inspect = () => ({})) {
   const child = spawn(app, [], { env, stdio: 'ignore' });
   try {
     while (!existsSync(result)) {
-      if (Date.now() - launched > 60_000) throw new Error('No result after 60 seconds');
+      if (Date.now() - launched > seconds * 1000) throw new Error(`No result after ${seconds} seconds`);
       if (child.exitCode !== null) throw new Error(`The app exited with code ${child.exitCode}`);
       await sleep(20);
     }
