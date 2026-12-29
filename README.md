@@ -1,0 +1,135 @@
+<div align="center">
+
+<img src="src-tauri/icons/icon.svg" alt="Quillrack icon" width="112">
+
+# Quillrack
+
+**A fast text editor for Windows and macOS, built for IT engineers and homelabbers.**
+
+[![CI](https://github.com/Cameron-Mordoff/quillrack/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Cameron-Mordoff/quillrack/actions/workflows/ci.yml)
+![Status: early development](https://img.shields.io/badge/status-early_development-f2b84b)
+![Platforms: Windows 11 and macOS 15 or later](https://img.shields.io/badge/platform-Windows_11_%7C_macOS_15+-24425f)
+![License: all rights reserved](https://img.shields.io/badge/license-all_rights_reserved-6e7781)
+
+[![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app)
+[![Rust 1.101](https://img.shields.io/badge/Rust-1.101-B7410E?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![Svelte 5](https://img.shields.io/badge/Svelte-5-FF3E00?logo=svelte&logoColor=white)](https://svelte.dev)
+[![TypeScript 6](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![CodeMirror 6](https://img.shields.io/badge/CodeMirror-6-D30707)](https://codemirror.net)
+
+[Features](#features) · [Performance](#performance) · [Getting started](#getting-started) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Documentation](#documentation)
+
+</div>
+
+---
+
+Quillrack sits between Notepad and VS Code. It's for the loose files that IT work is full of: a PowerShell script, a JSON policy export, a Docker Compose file, a 50 MB log. It aims to open instantly, leave every byte you didn't touch alone, and have the everyday text tools built in.
+
+> [!IMPORTANT]
+> Quillrack is in early development and has no release yet. Today it opens and saves one file at a time.
+
+## Features
+
+### Working today
+
+- **Exact saves.** Opening and saving a file you didn't change leaves every byte as it was, including the BOM, line endings and final newline.
+- **Nothing is overwritten by surprise.** If the file changed on disk after you opened it, Quillrack refuses to save over it. If a save fails, the original stays as it was.
+- **Read-only when unsure.** A file it can't save safely yet, such as UTF-16 or mixed line endings, opens read-only and says why.
+- **Large files.** Tested with files up to 100 MB.
+
+### Planned for 1.0
+
+| Area | What's coming |
+|---|---|
+| **Files** | Tabs, session restore with unsaved changes, more encodings, line ending conversion |
+| **Editing** | Multiple cursors, column selection, split view, macros, line operations |
+| **Search** | Regex find and replace, find in folder with a preview |
+| **Languages** | Automatic detection, including PowerShell, YAML, Bicep, Terraform and KQL |
+| **IT toolkit** | JSON, XML and YAML validation, Base64, JWT decode, hashes, compare, live log view, CSV columns |
+
+### Private by design
+
+No telemetry, no accounts and no cloud features. Your files stay on your computer.
+
+## Performance
+
+Measured on release builds. The [full results](docs/measurements/phase-0.md) include the method and its limits.
+
+| | Target | Windows 11, i7-12700K | macOS 27, M4 |
+|---|---|---|---|
+| Cold start after a restart | under 1 s | **0.47 s** | **0.74 s** |
+| Open a 10 MB file | under 1 s | **0.14 s** | **0.04 s** |
+| Open a 100 MB file | | **1.50 s** | **0.26 s** |
+| Typing in a 10 MB file (p95) | under 16 ms | **1.4 ms** | **4 ms** |
+| Windows installer | under 20 MB | **2 MB** | |
+
+Typing is measured with highlighting off, which is the default for files above 2 MB.
+
+## Getting started
+
+There are no downloads yet, so you need to build it yourself.
+
+**You need:** Node.js 24 or later, [Rust](https://rustup.rs), and the C++ Build Tools on Windows or the Xcode Command Line Tools on macOS. The [playbook](docs/playbook.md) has the full setup for both systems.
+
+```bash
+git clone https://github.com/Cameron-Mordoff/quillrack.git
+cd quillrack
+npm install
+npm run tauri dev
+```
+
+### Useful commands
+
+| Command | What it does |
+|---|---|
+| `npm run tauri dev` | Runs the app |
+| `npm run tauri build` | Builds an installer for the current system |
+| `npm run check` | Checks Svelte and TypeScript |
+| `npm test` | Runs the frontend tests |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | Runs the Rust tests |
+| `npm run build:harness`, then `npm run e2e` | Opens, edits and saves every test file in the real app |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Interface<br/>Svelte 5"] --- Editor["Editor<br/>CodeMirror 6"]
+    UI -->|typed commands| Core["File handling<br/>Rust"]
+    Core --> Access["FileAccess"]
+    Access --> Win["Windows"]
+    Access --> Mac["macOS App Sandbox"]
+```
+
+The interface runs in the system's own web view through [Tauri](https://tauri.app), which keeps the installer small. It never touches the disk itself. Rust does all reading and saving, and the interface knows each open file only by a number.
+
+| Folder | Contents |
+|---|---|
+| [`src/`](src) | Interface and editor |
+| [`src-tauri/src/`](src-tauri/src) | Rust: opening, saving and file access |
+| [`test-fixtures/`](test-fixtures) | Files with unusual encodings and line endings |
+| [`scripts/`](scripts) | Benchmarks, app tests and license checks |
+| [`docs/`](docs) | Plans, decisions and measurements |
+
+## Roadmap
+
+- [x] **Phase 0: Prove the stack.** Speed, safe saves and the macOS sandbox
+- [ ] **Phase 1: Trustworthy files.** Encodings, line endings, tabs and native menus
+- [ ] **Phase 2: Daily driver.** Session restore, find and replace, themes and settings
+- [ ] **Phase 3: Power editing.** Column mode, macros, split view and find in folder
+- [ ] **Phase 4: IT toolkit.** Built-in tools, compare, log mode and CSV view
+- [ ] **Phase 5: Release.** Mac App Store and Microsoft Store
+
+## Documentation
+
+| Document | What's in it |
+|---|---|
+| [Project handoff](docs/HANDOFF.md) | Full specification, known traps and roadmap |
+| [Playbook](docs/playbook.md) | Setup, builds, tests and mistakes to avoid |
+| [Decisions](docs/decisions) | Why the project is built the way it is |
+| [Measurements](docs/measurements) | Speed results and the macOS sandbox report |
+
+## License
+
+Copyright © 2026 Cameron Mordoff. All rights reserved.
+
+This is not open source software. Third-party components keep their own licenses, under the [dependency license policy](docs/decisions/0002-license-policy.md).

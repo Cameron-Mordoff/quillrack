@@ -213,7 +213,7 @@ Rules checked December 27, 2026. Recheck them before Phase 5.
 - **Folder search:** only works in folders the user has picked.
 - **Command line:** a path passed as an argument grants no access. Open files through the system (`open -a`) in store builds.
 - **Network entitlement:** the sandboxed window stays blank without `com.apple.security.network.client`, even for local content. So the "no network" promise rests on the content security policy and on having no network code.
-- **Bookmarks:** Tauri 2 has no support for security-scoped bookmarks, so `FileAccess` has its own. They survive restarts and replaced files. A file that is locked when the app starts does not reopen, and Phase 1 must tell the user why.
+- **Bookmarks:** Tauri 2 has no support for security-scoped bookmarks, so `FileAccess` has its own. They survive restarts and replaced files. A file that is locked when the app starts does not reopen. Session restore in Phase 2 must tell the user why.
 - Put all of this behind one Rust interface, `FileAccess`, with sandboxed and unrestricted versions.
 
 ### Builds
