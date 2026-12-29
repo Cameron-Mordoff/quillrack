@@ -5,21 +5,33 @@ export interface DocumentInfo {
   id: number;
   name: string;
   size: number;
+  /** Null for binary files. */
+  encoding: string | null;
   bom: boolean;
   lineEnding: 'lf' | 'crlf' | null;
   /** Why the file can't be edited, or null if it can. */
   readOnly: string | null;
+  /** The next save writes another encoding than the file has now. */
+  converted: boolean;
 }
 
 /** Shows the system open dialog. Resolves to null if the user cancels. */
 export const openDocument = () => invoke<DocumentInfo | null>('open_document');
 
-/** Works once per document, because Rust hands the contents over. */
+/** The text as UTF-8. Works once after each open or reopen, because Rust hands it over. */
 export const readDocument = (id: number) => invoke<ArrayBuffer>('read_document', { id });
 
 /** Resolves to false if the file already had this content and nothing was written. */
 export const saveDocument = (id: number, text: Uint8Array) =>
   invoke<boolean>('save_document', text, { headers: { 'document-id': String(id) } });
+
+/** Reads the file again as another encoding. Follow it with `readDocument`. */
+export const reopenDocumentAs = (id: number, encoding: string) =>
+  invoke<DocumentInfo>('reopen_document_as', { id, encoding });
+
+/** Changes the encoding that the next save uses. */
+export const convertDocument = (id: number, encoding: string, bom: boolean) =>
+  invoke<DocumentInfo>('convert_document', { id, encoding, bom });
 
 export const closeDocument = (id: number) => invoke<void>('close_document', { id });
 

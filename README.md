@@ -34,14 +34,15 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 
 - **Exact saves.** Opening and saving a file you didn't change leaves every byte as it was, including the BOM, line endings and final newline.
 - **Nothing is overwritten by surprise.** If the file changed on disk after you opened it, Quillrack refuses to save over it. If a save fails, the original stays as it was.
-- **Read-only when unsure.** A file it can't save safely yet, such as UTF-16 or mixed line endings, opens read-only and says why.
+- **UTF-8, UTF-16 and older encodings.** Files in encodings such as Windows-1252 are detected and saved back the same way. You can reopen a file with another encoding, or convert it.
+- **Read-only when unsure.** A file it can't save safely yet, such as one with mixed line endings, opens read-only and says why.
 - **Large files.** Tested with files up to 100 MB.
 
 ### Planned for 1.0
 
 | Area | What's coming |
 |---|---|
-| **Files** | Tabs, session restore with unsaved changes, more encodings, line ending conversion |
+| **Files** | Tabs, session restore with unsaved changes, line ending conversion |
 | **Editing** | Multiple cursors, column selection, split view, macros, line operations |
 | **Search** | Regex find and replace, find in folder with a preview |
 | **Languages** | Automatic detection, including PowerShell, YAML, Bicep, Terraform and KQL |

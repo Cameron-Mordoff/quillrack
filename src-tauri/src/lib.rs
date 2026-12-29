@@ -12,6 +12,8 @@ pub fn run() {
             files::open_document,
             files::read_document,
             files::save_document,
+            files::reopen_document_as,
+            files::convert_document,
             files::close_document,
             #[cfg(feature = "harness")]
             harness::harness_scenario,

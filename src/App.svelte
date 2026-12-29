@@ -4,11 +4,14 @@
   import type { Attachment } from 'svelte/attachments';
   import { createState, highlighting } from './lib/editor/setup';
   import { decode, encode } from './lib/editor/text';
+  import { CONVERT_TO, encodingLabel, REOPEN_WITH } from './lib/encodings';
   import {
     closeDocument,
+    convertDocument,
     errorMessage,
     openDocument,
     readDocument,
+    reopenDocumentAs,
     saveDocument,
     type DocumentInfo,
   } from './lib/ipc';
@@ -17,14 +20,16 @@
   let savedText: Text;
 
   let file = $state.raw<DocumentInfo | null>(null);
-  let edited = $state(false);
+  let textEdited = $state(false);
   let busy = $state(false);
   let message = $state('');
 
+  /** Converting counts as a change, even if the text is the same. */
+  const edited = $derived(textEdited || (file?.converted ?? false));
   const details = $derived.by(() => {
     if (!file) return '';
     if (file.readOnly) return `Read-only: ${file.readOnly}`;
-    return `UTF-8${file.bom ? ' with BOM' : ''}, ${file.lineEnding === 'crlf' ? 'CRLF' : 'LF'}`;
+    return file.lineEnding === 'crlf' ? 'CRLF' : 'LF';
   });
 
   const extensions = [
@@ -33,7 +38,7 @@
       { key: 'Mod-s', preventDefault: true, run: () => (void run(save), true) },
     ]),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged) edited = !update.state.doc.eq(savedText);
+      if (update.docChanged) textEdited = !update.state.doc.eq(savedText);
     }),
   ];
 
@@ -69,23 +74,67 @@
 
     // The marks cost nothing, and show in the profiler and the benchmarks.
     performance.mark('open:info');
-    const bytes = await readDocument(next.id);
-    performance.mark('open:bytes');
-    const doc = decode(bytes, next.readOnly !== null);
-    performance.mark('open:text');
+    const doc = await readText(next);
     // Typing is possible while the dialog is open. Don't replace what was typed.
     if (edited) {
       await closeDocument(next.id);
       message = `"${next.name}" was not opened, because the current text has unsaved changes.`;
       return;
     }
-    const language = highlighting(next.name, next.size);
-    view.setState(createState({ doc, readOnly: next.readOnly !== null, extensions: [extensions, language] }));
+    const previous = file;
+    show(next, doc);
+    if (previous) await closeDocument(previous.id);
+  }
+
+  async function readText(info: DocumentInfo): Promise<string> {
+    const bytes = await readDocument(info.id);
+    performance.mark('open:bytes');
+    const doc = decode(bytes);
+    performance.mark('open:text');
+    return doc;
+  }
+
+  function show(info: DocumentInfo, doc: string) {
+    const language = highlighting(info.name, info.size);
+    view.setState(createState({ doc, readOnly: info.readOnly !== null, extensions: [extensions, language] }));
     performance.mark('open:shown');
     savedText = view.state.doc;
-    const previous = file;
-    file = next;
-    if (previous) await closeDocument(previous.id);
+    textEdited = false;
+    file = info;
+  }
+
+  /** Reads the same bytes in another way. Nothing is written. */
+  async function reopenWith(name: string) {
+    if (!file) return;
+    if (edited) {
+      message = 'Save or undo your changes before reopening the file.';
+      return;
+    }
+    // Text typed while the file is being read again would be lost, so typing is off until it is done.
+    const before = view.state;
+    view.setState(createState({ doc: before.doc, readOnly: true, extensions }));
+    try {
+      const info = await reopenDocumentAs(file.id, name);
+      show(info, await readText(info));
+    } catch (error) {
+      view.setState(before);
+      throw error;
+    }
+  }
+
+  /** Keeps the text, and writes it in another encoding on the next save. */
+  async function convertTo(name: string, bom: boolean) {
+    if (!file) return;
+    file = await convertDocument(file.id, name, bom);
+    if (file.converted) message = `Save to write the file as ${encodingLabel(name, bom)}`;
+  }
+
+  function pickEncoding(event: Event & { currentTarget: HTMLSelectElement }) {
+    const [action, index] = event.currentTarget.value.split(' ');
+    event.currentTarget.value = '';
+    const choice = (action === 'reopen' ? REOPEN_WITH : CONVERT_TO)[Number(index)];
+    if (!choice) return;
+    void run(() => (action === 'reopen' ? reopenWith(choice.name) : convertTo(choice.name, choice.bom)));
   }
 
   async function save() {
@@ -96,8 +145,9 @@
     const text = view.state.doc;
     const written = await saveDocument(file.id, encode(text.toString()));
     savedText = text;
+    file = { ...file, converted: false };
     // Typing may have continued during the save.
-    edited = !view.state.doc.eq(savedText);
+    textEdited = !view.state.doc.eq(savedText);
     message = written ? 'Saved' : 'No changes to save';
   }
 </script>
@@ -107,6 +157,21 @@
     <button onclick={() => run(open)} disabled={busy}>Open</button>
     <button onclick={() => run(save)} disabled={busy || !file || file.readOnly !== null}>Save</button>
     <span class="name">{file?.name ?? 'No file open'}{edited ? ' (edited)' : ''}</span>
+    {#if file}
+      <select aria-label="Encoding" value="" onchange={pickEncoding} disabled={busy}>
+        <option value="" hidden>{encodingLabel(file.encoding, file.bom)}</option>
+        <optgroup label="Reopen with">
+          {#each REOPEN_WITH as choice, index (choice.label)}
+            <option value="reopen {index}">{choice.label}</option>
+          {/each}
+        </optgroup>
+        <optgroup label="Convert to" disabled={file.readOnly !== null}>
+          {#each CONVERT_TO as choice, index (choice.label)}
+            <option value="convert {index}">{choice.label}</option>
+          {/each}
+        </optgroup>
+      </select>
+    {/if}
     <span class="details">{details}</span>
     <span class="message" role="status">{message}</span>
   </header>

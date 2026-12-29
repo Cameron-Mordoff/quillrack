@@ -158,7 +158,52 @@ async function parseAhead(view: EditorView) {
 }
 
 /**
+ * Picks from the encoding list, as a user would. Returns false if it is not offered.
+ * `meanwhile` runs while the app is still working on it.
+ */
+async function pickEncoding(group: string, label: string, meanwhile = () => {}): Promise<boolean> {
+  const list = document.querySelector<HTMLSelectElement>('select[aria-label="Encoding"]');
+  const options = list?.querySelectorAll<HTMLOptionElement>(`optgroup[label="${group}"] option`) ?? [];
+  const option = [...options].find((option) => option.label === label);
+  if (!list || !option) return false;
+  list.value = option.value;
+  // Svelte listens at the root of the page, so the event has to bubble like a real one.
+  list.dispatchEvent(new Event('change', { bubbles: true }));
+  meanwhile();
+  await task();
+  await idle();
+  return true;
+}
+
+/** Saves the file as UTF-16 and then in its own encoding again. */
+async function convertAndBack() {
+  const original = text('select[aria-label="Encoding"] option');
+  const other = original === 'UTF-16 LE with BOM' ? 'UTF-8' : 'UTF-16 LE with BOM';
+  const offered = [...document.querySelectorAll<HTMLOptionElement>('optgroup[label="Convert to"] option')];
+  if (!offered.some((option) => option.label === original)) return;
+  for (const label of [other, original]) {
+    if (!(await pickEncoding('Convert to', label))) throw new Error(`Cannot convert to ${label}`);
+    // One of the two always has a BOM the other lacks, so even an empty file must be written.
+    await save();
+  }
+}
+
+/** Reopening a file with the encoding it already has must show the same text, and block typing meanwhile. */
+async function reopenAsIs() {
+  const view = editor();
+  const { doc } = view.state;
+  const label = text('select[aria-label="Encoding"] option').replace(' with BOM', '');
+  const offered = await pickEncoding('Reopen with', label, () => {
+    if (!view.state.readOnly) throw new Error('Typing is possible while the file is being reopened');
+  });
+  if (!offered) throw new Error(`Cannot reopen with ${label}`);
+  if (!view.state.doc.eq(doc)) throw new Error('Reopening with the same encoding changed the text');
+  if (view.state.readOnly) throw new Error('The file is still read-only after reopening');
+}
+
+/**
  * For every file: an unedited save writes nothing, an edit saves, and undoing it saves too.
+ * So does converting it to another encoding and back.
  * scripts/e2e.mjs then checks that the bytes on disk are what they were.
  */
 async function roundTrip(files: string[]) {
@@ -175,6 +220,8 @@ async function roundTrip(files: string[]) {
     await save();
     undo(view);
     await save();
+    await convertAndBack();
+    await reopenAsIs();
     editable.push(file);
   }
   return { editable };

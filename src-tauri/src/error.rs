@@ -34,6 +34,15 @@ pub enum AppError {
     #[error("\"{name}\" was moved or deleted after you opened it, so it was not saved.")]
     Missing { name: String },
 
+    #[error(
+        "\"{name}\" was not saved. The character on line {line}, column {column} does not exist in \
+         {encoding}. Remove it, or convert the file to UTF-8."
+    )]
+    Unmappable { name: String, encoding: &'static str, line: usize, column: usize },
+
+    #[error("This encoding is not supported.")]
+    UnknownEncoding,
+
     #[error("\"{name}\" is open read-only.")]
     ReadOnly { name: String },
 
@@ -54,6 +63,8 @@ impl AppError {
             Self::Displaced { .. } => "displaced",
             Self::ChangedOnDisk { .. } => "changedOnDisk",
             Self::Missing { .. } => "missing",
+            Self::Unmappable { .. } => "unmappable",
+            Self::UnknownEncoding => "unknownEncoding",
             Self::ReadOnly { .. } => "readOnly",
             Self::NotOpen => "notOpen",
             Self::InvalidText => "invalidText",
