@@ -55,6 +55,36 @@ CI runs the same check with `-- --auto`. An entitlement then grants that one fil
 
 Never measure performance on a debug build.
 
+## Make a release
+
+1. On a branch, set the new version in `package.json` and in `src-tauri/Cargo.toml`. Then update both lock files and check that all of them agree:
+
+   ```powershell
+   npm install --package-lock-only
+   cargo update --manifest-path src-tauri/Cargo.toml --package quillrack
+   node scripts/check-version.mjs
+   ```
+
+2. Merge that into `main`, and wait until CI is green.
+3. Tag the merge commit and push the tag:
+
+   ```powershell
+   git switch main; git pull
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+4. The release workflow runs CI again on that commit, builds both apps, starts each one, and makes a **draft** release. Nobody else sees a draft.
+5. Download both files from the draft with a browser, so that they get the same warnings as for everyone else. Install and try them, and edit the notes.
+6. Publish the draft.
+
+If something is wrong before step 6, delete the draft and the tag, fix it, and start again. After publishing, never move a tag. Make a new version instead.
+
+- The text above the list of pull requests is in `.github/release-notes.md`. The list itself uses the titles of the pull requests.
+- A pull request that changes the release workflow or its scripts also builds both apps, but makes no release.
+- The Mac app has an ad-hoc signature. Without one, macOS says that a downloaded app is damaged, and offers no way to open it.
+- Before a build goes to other people, it needs a file with the licenses of all third-party parts: see decision 0002.
+
 ## Automated UI tests and benchmarks
 
 These run inside a special build of the app, called `quillrack-harness`:

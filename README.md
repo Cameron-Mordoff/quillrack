@@ -25,8 +25,10 @@
 
 Quillrack sits between Notepad and VS Code. It's for the loose files that IT work is full of: a PowerShell script, a JSON policy export, a Docker Compose file, a 50 MB log. It aims to open instantly, leave every byte you didn't touch alone, and have the everyday text tools built in.
 
+![Quillrack with four open files, showing a Conditional Access policy in JSON](docs/images/screenshot.png)
+
 > [!IMPORTANT]
-> Quillrack is in early development and has no release yet. Today it opens and saves one file at a time.
+> Quillrack is in early development. Pre-releases are for testing: a crash still loses unsaved text.
 
 ## Features
 
@@ -47,7 +49,7 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 
 | Area | What's coming |
 |---|---|
-| **Files** | Tabs, session restore with unsaved changes |
+| **Files** | Session restore with unsaved changes, pinned tabs |
 | **Editing** | Multiple cursors, column selection, split view, macros, line operations |
 | **Search** | Regex find and replace, find in folder with a preview |
 | **Languages** | Automatic detection, including PowerShell, YAML, Bicep, Terraform and KQL |
@@ -73,7 +75,9 @@ Typing is measured with highlighting off, which is the default for files above 2
 
 ## Getting started
 
-There are no downloads yet, so you need to build it yourself.
+Pre-releases are on the [releases page](https://github.com/Cameron-Mordoff/quillrack/releases), with a Windows installer and a Mac app for Apple Silicon and Intel. They are not signed yet, so both systems warn on the first start. The release notes say how to get past that.
+
+### Build it yourself
 
 **You need:** Node.js 24 or later, [Rust](https://rustup.rs), and the C++ Build Tools on Windows or the Xcode Command Line Tools on macOS. The [playbook](docs/playbook.md) has the full setup for both systems.
 

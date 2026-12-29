@@ -1,0 +1,116 @@
+name: Release
+
+# A version tag builds the app for both systems and puts it in a draft release. A person checks the
+# draft and publishes it: see docs/playbook.md.
+on:
+  push:
+    tags: ['v*']
+  # The two below only try the builds. They never make a release.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/check-version.mjs
+      - scripts/try-installer.ps1
+      - scripts/pack-mac-app.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: node scripts/check-version.mjs
+      - name: The tag must be on main
+        if: github.ref_type == 'tag'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+  # The same checks as for a pull request, on exactly what is released.
+  ci:
+    name: CI
+    if: github.ref_type == 'tag'
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  # No build cache in these two jobs, so that nothing left over from an earlier build gets into a release.
+  windows:
+    name: Windows installer
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: rustup toolchain install
+      - run: npm ci
+      - run: npm run tauri build
+      - name: Install it, start it and remove it again
+        run: ./scripts/try-installer.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    name: Universal Mac app
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: rustup toolchain install
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm ci
+      - run: npm run tauri build -- --target universal-apple-darwin --bundles app
+        env:
+          # An ad-hoc signature, which proves nothing about who made the app. Without it, macOS calls
+          # the downloaded app damaged and does not offer to open it anyway.
+          APPLE_SIGNING_IDENTITY: '-'
+      - name: Check it, start it and pack it
+        run: bash scripts/pack-mac-app.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: '*_universal.zip'
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Draft release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [ci, windows, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd files && sha256sum -- * >SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # GitHub adds the list of merged pull requests below our own notes.
+          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --draft --prerelease \
+            --title "Quillrack ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md --generate-notes
