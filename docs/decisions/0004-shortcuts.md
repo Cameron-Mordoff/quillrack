@@ -32,6 +32,6 @@ On Windows the menu never receives a shortcut while the editor has focus, so the
 - Exit on Windows is the native Close item. The native Quit item would end the app without asking about unsaved changes.
 - Menu items are never grayed out. A command that cannot run says why in the status bar.
 
-## Not tested yet
+## Tested with the real menus
 
-Real keys with the focus outside the editor, and picks in the real menu. `npm run e2e` checks the first only with events made inside the page.
+On 2026-12-29 we ran `npm run shortcuts` on Windows 11 and macOS 27. Every shortcut ran its command exactly once, with the focus in the editor and in the status bar. So did picks in the menu, and Cut and Paste from the menu worked.
