@@ -12,6 +12,13 @@ pub struct Charset {
     pub bom: bool,
 }
 
+/// UTF-8 without a BOM, for new files.
+impl Default for Charset {
+    fn default() -> Self {
+        Self { encoding: UTF_8, bom: false }
+    }
+}
+
 impl Charset {
     /// Finds an encoding by the exact name the interface uses. Only Unicode files can have a BOM.
     pub fn named(name: &str, bom: bool) -> Option<Self> {

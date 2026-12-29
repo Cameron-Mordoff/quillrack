@@ -34,6 +34,7 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 
 - **Exact saves.** Opening and saving a file you didn't change leaves every byte as it was, including the BOM, line endings and final newline.
 - **Nothing is overwritten by surprise.** If the file changed on disk after you opened it, Quillrack refuses to save over it. If a save fails, the original stays as it was.
+- **Saves that respect the file.** Permissions, ACLs, hard links, symlinks, extended attributes and alternate data streams all survive.
 - **UTF-8, UTF-16 and older encodings.** Files in encodings such as Windows-1252 are detected and saved back the same way. You can reopen a file with another encoding, or convert it.
 - **Line endings stay as they are.** LF, CRLF and CR all work, and in a file that mixes them every line keeps its own. Converting them is your choice, and you can undo it.
 - **Read-only when unsure.** A file it can't save safely, such as a binary file or one with invalid characters, opens read-only and says why.

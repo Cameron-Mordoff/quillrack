@@ -28,7 +28,7 @@ buddy() { /usr/libexec/PlistBuddy -c "$1" "$2"; }
 
 # Usage: sign <variant> [grant]
 # Signs a copy of the app. The variants have their own identifiers, so they do not share a container.
-#   grant  lets the app use the test file without a dialog. For the first launch in CI only.
+#   grant  lets the app use the test file and its copy without a dialog. For CI only.
 sign() {
   local variant=$1 extra=${2:-} plist="$work/$1.plist"
   copy="$work/$variant.app"
@@ -40,6 +40,7 @@ sign() {
     local key=':com.apple.security.temporary-exception.files.absolute-path.read-write'
     buddy "Add $key array" "$plist"
     buddy "Add $key:0 string $file" "$plist"
+    buddy "Add $key:1 string $file.copy" "$plist"
   fi
   buddy "Set :CFBundleIdentifier $id" "$copy/Contents/Info.plist"
   codesign --force --sign - --options runtime --entitlements "$plist" "$copy" 2>/dev/null &&
@@ -65,8 +66,8 @@ launch() {
   grep -q '^HARNESS report=' "$out"
 }
 
-# Usage: append <word> [pause in ms]
-append() { printf '{"kind":"append","files":["%s"],"line":"# %s","pause":%s}' "$name" "$1" "${2:-0}"; }
+# Usage: append <word> [pause in ms] [true for Save As]
+append() { printf '{"kind":"append","files":["%s"],"line":"# %s","pause":%s,"copy":%s}' "$name" "$1" "${2:-0}" "${3:-false}"; }
 saved() { grep -q '"message":"Saved"' "$out"; }
 # Without the quarantine mark, which macOS adds to every file that a sandboxed app saves.
 attributes() { xattr "$file" | grep -v '^com.apple.quarantine$' | sort | tr '\n' ' '; }
@@ -141,7 +142,27 @@ echo "INFO  quarantine mark: $(quarantine)"
 check "the script still runs" "$(runs)" yes
 grep '^HARNESS reopened=' "$out" | sed 's/^HARNESS reopened=/INFO  bookmark /'
 
-echo "5. For information"
+echo "5. Save As"
+if [ "$pick" = auto ]; then sign main grant; else echo "      >>> A save dialog opens. Just press Save."; fi
+launch "$(append copy 0 true)" 320 || true
+contains "the app saved the copy" '"message":"Saved"'
+contains "the app now works on the copy" "\"name\":\"$name.copy\""
+check "contents of the copy" "$(cat "$file.copy" 2>&1)" "$text"$'\n# copy'
+check "the original is unchanged" "$(cat "$file")" "$text"
+
+echo "6. A file with a second name (hard link)"
+if [ "$pick" = auto ]; then sign main; fi
+ln "$file" "$work/link"
+launch "$(append linked)" 40 || true
+text+=$'\n# linked'
+contains "the app saved the file" '"message":"Saved"'
+check "contents" "$(cat "$file")" "$text"
+check "the other name has the same contents" "$(cat "$work/link")" "$text"
+check "permissions" "$(stat -f %Lp "$file")" 750
+contains "no backup was left behind" '^HARNESS backups=0$'
+rm -f "$work/link"
+
+echo "7. For information"
 buddy 'Set :CFBundleVersion 9.9.9' "$copy/Contents/Info.plist"
 sign main
 launch "$(append rebuilt)" 30 || true

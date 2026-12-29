@@ -20,6 +20,7 @@ export async function runScenario(scenario, files = {}, inspect = () => ({}), se
   const dir = mkdtempSync(join(tmpdir(), 'quillrack-harness-'));
   for (const [target, source] of Object.entries(files)) copyFileSync(source, join(dir, target));
   writeFileSync(join(dir, 'pick'), Object.keys(files).join('\n'));
+  if (scenario.saveAs) writeFileSync(join(dir, 'save-as'), scenario.saveAs.join('\n'));
 
   const result = join(dir, 'result.json');
   const env = {

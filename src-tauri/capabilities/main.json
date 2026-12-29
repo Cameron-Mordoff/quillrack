@@ -4,9 +4,12 @@
   "description": "What the editor window may call: our own document commands and nothing else.",
   "windows": ["main"],
   "permissions": [
+    "allow-new-document",
     "allow-open-document",
     "allow-read-document",
     "allow-save-document",
+    "allow-save-document-as",
+    "allow-interrupted-saves",
     "allow-reopen-document-as",
     "allow-convert-document",
     "allow-close-document"

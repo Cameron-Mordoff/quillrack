@@ -4,6 +4,8 @@ mod charset;
 mod format;
 mod store;
 
+use std::path::PathBuf;
+
 use tauri::{
     AppHandle, State, WebviewWindow,
     ipc::{InvokeBody, Request, Response},
@@ -14,6 +16,12 @@ pub use store::{DocumentInfo, Documents};
 
 use self::charset::Charset;
 use crate::error::AppError;
+
+/// An empty document. It gets a file when it is saved for the first time.
+#[tauri::command]
+pub fn new_document(documents: State<'_, Documents>) -> DocumentInfo {
+    documents.create()
+}
 
 /// Shows the system open dialog. Returns nothing if the user cancels.
 #[tauri::command(async)]
@@ -40,14 +48,49 @@ pub fn read_document(id: u32, documents: State<'_, Documents>) -> Result<Respons
     documents.take_text(id).map(|text| Response::new(text.into_bytes()))
 }
 
-/// The body is the raw text and the `document-id` header says which document it belongs to.
+/// For the save commands. The body is the raw text, and a header says which document it belongs to.
+fn id_and_text<'a>(request: &'a Request<'_>) -> Result<(u32, &'a [u8]), AppError> {
+    let id = request.headers().get("document-id").and_then(|id| id.to_str().ok()?.parse().ok());
+    match (id, request.body()) {
+        (Some(id), InvokeBody::Raw(text)) => Ok((id, text)),
+        _ => Err(AppError::InvalidText),
+    }
+}
+
 #[tauri::command(async)]
 pub fn save_document(request: Request<'_>, documents: State<'_, Documents>) -> Result<bool, AppError> {
-    let id = request.headers().get("document-id").and_then(|id| id.to_str().ok()?.parse().ok());
-    let (Some(id), InvokeBody::Raw(text)) = (id, request.body()) else {
-        return Err(AppError::InvalidText);
-    };
+    let (id, text) = id_and_text(&request)?;
     documents.save(id, text)
+}
+
+/// Shows the system save dialog. Returns nothing if the user cancels.
+#[tauri::command(async)]
+pub fn save_document_as(
+    request: Request<'_>,
+    app: AppHandle,
+    window: WebviewWindow,
+    documents: State<'_, Documents>,
+) -> Result<Option<DocumentInfo>, AppError> {
+    let (id, text) = id_and_text(&request)?;
+    let bytes = documents.encode(id, text)?;
+    let (folder, name) = documents.save_as_suggestion(id)?;
+    let ask = |folder: Option<PathBuf>, name: String| {
+        let mut dialog = app.dialog().file().set_parent(&window).set_file_name(name);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog.blocking_save_file()?.into_path().ok()
+    };
+    #[cfg(feature = "harness")]
+    let ask = |folder, name| crate::harness::save_as(ask).unwrap_or_else(|| ask(folder, name));
+
+    ask(folder, name).map(|path| documents.save_as(id, &path, &bytes)).transpose()
+}
+
+/// Where the originals are of files whose save was cut off, for example by a power cut.
+#[tauri::command]
+pub fn interrupted_saves(documents: State<'_, Documents>) -> Vec<PathBuf> {
+    documents.interrupted_saves()
 }
 
 /// Reads the file again as another encoding. `read_document` then returns the new text.

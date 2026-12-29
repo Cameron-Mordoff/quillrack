@@ -1,10 +1,12 @@
 //! Reads and replaces files the user has chosen. All disk access goes through here.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
+mod in_place;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -22,6 +24,21 @@ pub enum ReplaceError {
 impl From<io::Error> for ReplaceError {
     fn from(source: io::Error) -> Self {
         Self::Unchanged(source)
+    }
+}
+
+/// Why a new file could not take the place of the old one. The old one is still there, unless
+/// `Failed` says otherwise.
+enum SwapError {
+    /// The folder or the file does not allow it. Writing in place may still work.
+    Refused,
+    /// Do not try anything else.
+    Failed(ReplaceError),
+}
+
+impl From<io::Error> for SwapError {
+    fn from(source: io::Error) -> Self {
+        Self::Failed(source.into())
     }
 }
 
@@ -43,9 +60,24 @@ pub trait FileAccess: Send + Sync {
         fs::read(path)
     }
 
-    /// Swaps in new contents as one step. Readers see the old file or the new one, never a mix.
-    /// Follows symlinks, so the link itself survives.
+    /// Writes a file that does not exist yet. Fails with `AlreadyExists` if it does.
+    fn create(&self, path: &Path, contents: &[u8]) -> io::Result<()> {
+        let mut file = fs::File::create_new(path)?;
+        let written = file.write_all(contents).and_then(|()| file.sync_all());
+        if written.is_err() {
+            drop(file);
+            let _ = fs::remove_file(path);
+        }
+        written
+    }
+
+    /// Swaps in new contents as one step where possible, so readers see the old file or the new
+    /// one and never a mix. Hard links, and files that may be changed but not deleted, are written
+    /// in place instead, after a backup. Follows symlinks, so the link itself survives.
     fn replace(&self, path: &Path, contents: &[u8]) -> Result<(), ReplaceError>;
+
+    /// Copies of originals whose save was cut off, for example by a power cut.
+    fn interrupted_saves(&self) -> Vec<PathBuf>;
 
     /// Makes a token that `restore` accepts after a restart. Outside a sandbox the path is enough.
     fn remember(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -58,10 +90,11 @@ pub trait FileAccess: Send + Sync {
     }
 }
 
-/// The implementation for the current OS.
-pub fn platform() -> Box<dyn FileAccess> {
+/// The implementation for the current OS. `backups` must be a folder that only this user can read.
+/// It is created when needed.
+pub fn platform(backups: PathBuf) -> Box<dyn FileAccess> {
     #[cfg(windows)]
-    return Box::new(windows::WindowsFileAccess);
+    return Box::new(windows::WindowsFileAccess { backups });
     #[cfg(target_os = "macos")]
-    return Box::new(macos::MacFileAccess);
+    return Box::new(macos::MacFileAccess { backups });
 }

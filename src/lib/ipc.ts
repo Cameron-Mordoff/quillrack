@@ -15,7 +15,12 @@ export interface DocumentInfo {
   readOnly: string | null;
   /** The next save writes another encoding than the file has now. */
   converted: boolean;
+  /** There is no file yet, so saving has to ask for a name. */
+  isNew: boolean;
 }
+
+/** An empty document. There is no text to read for it. */
+export const newDocument = () => invoke<DocumentInfo>('new_document');
 
 /** Shows the system open dialog. Resolves to null if the user cancels. */
 export const openDocument = () => invoke<DocumentInfo | null>('open_document');
@@ -26,6 +31,13 @@ export const readDocument = (id: number) => invoke<ArrayBuffer>('read_document',
 /** The text must have the line breaks to write. Resolves to false if the file already had this content. */
 export const saveDocument = (id: number, text: Uint8Array) =>
   invoke<boolean>('save_document', text, { headers: { 'document-id': String(id) } });
+
+/** Shows the system save dialog. Resolves to null if the user cancels. */
+export const saveDocumentAs = (id: number, text: Uint8Array) =>
+  invoke<DocumentInfo | null>('save_document_as', text, { headers: { 'document-id': String(id) } });
+
+/** Where the originals are of files whose save was cut off, for example by a power cut. */
+export const interruptedSaves = () => invoke<string[]>('interrupted_saves');
 
 /** Reads the file again as another encoding. Follow it with `readDocument`. */
 export const reopenDocumentAs = (id: number, encoding: string) =>

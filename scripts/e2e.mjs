@@ -18,6 +18,13 @@ const edited = await runScenario({ kind: 'append', line: 'four', pause: 0 }, mix
 }));
 const expected = 'one\r\ntwo\nthree\r\nfour\r\n';
 
+// New files and Save As. The last answer is an existing file, which gets replaced.
+const answers = ['new.txt', '', 'copy.txt', 'crlf.txt'];
+const copies = await runScenario({ kind: 'saveAs', saveAs: answers }, { 'lf.txt': files['lf.txt'], 'crlf.txt': files['crlf.txt'] }, (dir) => ({
+  names: readdirSync(dir).filter((name) => name.endsWith('.txt')).sort(),
+  texts: Object.fromEntries(['new.txt', 'lf.txt', 'copy.txt', 'crlf.txt'].map((name) => [name, readFileSync(join(dir, name), 'latin1')])),
+}));
+
 const total = Object.keys(files).length;
 console.log(`${total} fixtures: ${report.editable.length} edited and restored, the rest opened read-only`);
 if (report.changed.length || report.extra.length) {
@@ -28,5 +35,18 @@ if (edited.message !== 'Saved' || edited.text !== expected) {
   console.error('FAILED: editing a mixed file', { message: edited.message, text: edited.text, expected });
   process.exit(1);
 }
+const native = process.platform === 'win32' ? '\r\n' : '\n';
+const original = readFileSync(files['lf.txt'], 'latin1');
+const wanted = {
+  'new.txt': `hello${native}again${native}`,
+  'lf.txt': original,
+  'copy.txt': `${original}copy\nmore\n`,
+  'crlf.txt': `${original}copy\nmore\n`,
+};
+if (JSON.stringify(copies.texts) !== JSON.stringify(wanted) || copies.names.length !== 4) {
+  console.error('FAILED: new files and Save As', { got: copies, wanted });
+  process.exit(1);
+}
 console.log('Every file has its original bytes, and nothing was left behind.');
 console.log('Editing a mixed file kept the endings of the other lines.');
+console.log('New files and Save As wrote the right files, and left the original alone.');

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { EditorView, keymap } from '@codemirror/view';
+  import { untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import {
     contents,
@@ -18,31 +19,39 @@
     closeDocument,
     convertDocument,
     errorMessage,
+    interruptedSaves,
+    newDocument,
     openDocument,
     readDocument,
     reopenDocumentAs,
     saveDocument,
+    saveDocumentAs,
     type DocumentInfo,
   } from './lib/ipc';
+
+  /** The empty document to start with. */
+  const { first }: { first: DocumentInfo } = $props();
 
   let view: EditorView;
   let saved: Contents;
 
-  let file = $state.raw<DocumentInfo | null>(null);
+  let file = $state.raw(untrack(() => first));
   let textEdited = $state(false);
-  let lineEnding = $state<LineEnding>('lf');
+  let lineEnding = $state<LineEnding>(untrack(() => first.lineEnding ?? 'lf'));
   let busy = $state(false);
   let message = $state('');
 
   /** Converting counts as a change, even if the text is the same. */
-  const edited = $derived(textEdited || (file?.converted ?? false));
+  const edited = $derived(textEdited || file.converted);
   const LINE_ENDINGS = { lf: 'LF', crlf: 'CRLF', cr: 'CR', mixed: 'Mixed' };
   const UNIFORM_ENDINGS: UniformEnding[] = ['lf', 'crlf', 'cr'];
 
   const extensions = [
     keymap.of([
+      { key: 'Mod-n', preventDefault: true, run: () => (void run(create), true) },
       { key: 'Mod-o', preventDefault: true, run: () => (void run(open), true) },
       { key: 'Mod-s', preventDefault: true, run: () => (void run(save), true) },
+      { key: 'Mod-Shift-s', preventDefault: true, run: () => (void run(saveAs), true) },
     ]),
     EditorView.updateListener.of(({ startState, state }) => {
       const [before, now] = [contents(startState), contents(state)];
@@ -52,12 +61,17 @@
     }),
   ];
 
-  const editor: Attachment<HTMLElement> = (host) => {
-    view = new EditorView({ parent: host, state: createState({ extensions }) });
-    saved = contents(view.state);
-    view.focus();
-    return () => view.destroy();
-  };
+  /** Untracked, or Svelte would build a new editor, without the text, when a value used here changes. */
+  const editor: Attachment<HTMLElement> = (host) =>
+    untrack(() => {
+      view = new EditorView({ parent: host, state: createState({ lineEnding, extensions }) });
+      saved = contents(view.state);
+      view.focus();
+      void interruptedSaves().then((backups) => {
+        if (backups.length) message = `A save was cut off. The version from before is at ${backups.join(', ')}`;
+      });
+      return () => view.destroy();
+    });
 
   /** One file operation at a time, and every failure is shown. */
   async function run(action: () => Promise<void>) {
@@ -72,6 +86,16 @@
       busy = false;
       view.focus();
     }
+  }
+
+  async function create() {
+    if (edited) {
+      message = 'Save or undo your changes before starting a new file.';
+      return;
+    }
+    const previous = file;
+    show(await newDocument(), '');
+    await closeDocument(previous.id);
   }
 
   async function open() {
@@ -93,7 +117,7 @@
     }
     const previous = file;
     show(next, doc);
-    if (previous) await closeDocument(previous.id);
+    await closeDocument(previous.id);
   }
 
   async function readText(info: DocumentInfo): Promise<string> {
@@ -122,7 +146,6 @@
 
   /** Reads the same bytes in another way. Nothing is written. */
   async function reopenWith(name: string) {
-    if (!file) return;
     if (edited) {
       message = 'Save or undo your changes before reopening the file.';
       return;
@@ -141,7 +164,6 @@
 
   /** Keeps the text, and writes it in another encoding on the next save. */
   async function convertTo(name: string, bom: boolean) {
-    if (!file) return;
     file = await convertDocument(file.id, name, bom);
     if (file.converted) message = `Save to write the file as ${encodingLabel(name, bom)}`;
   }
@@ -165,57 +187,67 @@
   }
 
   async function save() {
-    if (!file) {
-      message = 'Open a file first. Saving a new file is not built yet.';
-      return;
-    }
+    if (file.isNew) return saveAs();
     const current = contents(view.state);
     const written = await saveDocument(file.id, encode(fileText(current)));
+    markSaved(current, { ...file, converted: false });
+    message = written ? 'Saved' : 'No changes to save';
+  }
+
+  async function saveAs() {
+    if (file.readOnly) return;
+    const current = contents(view.state);
+    const info = await saveDocumentAs(file.id, encode(fileText(current)));
+    if (!info) return;
+    markSaved(current, info);
+    message = 'Saved';
+  }
+
+  function markSaved(current: Contents, info: DocumentInfo) {
     saved = current;
-    file = { ...file, converted: false };
+    file = info;
     // Typing may have continued during the save.
     textEdited = !sameContents(contents(view.state), saved);
-    message = written ? 'Saved' : 'No changes to save';
   }
 </script>
 
 <div class="app">
   <header>
+    <button onclick={() => run(create)} disabled={busy}>New</button>
     <button onclick={() => run(open)} disabled={busy}>Open</button>
-    <button onclick={() => run(save)} disabled={busy || !file || file.readOnly !== null}>Save</button>
-    <span class="name">{file?.name ?? 'No file open'}{edited ? ' (edited)' : ''}</span>
-    {#if file}
-      <select aria-label="Encoding" value="" onchange={pickEncoding} disabled={busy}>
-        <option value="" hidden>{encodingLabel(file.encoding, file.bom)}</option>
-        <optgroup label="Reopen with">
-          {#each REOPEN_WITH as choice, index (choice.label)}
-            <option value="reopen {index}">{choice.label}</option>
-          {/each}
-        </optgroup>
-        <optgroup label="Convert to" disabled={file.readOnly !== null}>
-          {#each CONVERT_TO as choice, index (choice.label)}
-            <option value="convert {index}">{choice.label}</option>
+    <button onclick={() => run(save)} disabled={busy || file.readOnly !== null}>Save</button>
+    <button onclick={() => run(saveAs)} disabled={busy || file.readOnly !== null}>Save As</button>
+    <span class="name">{file.name}{edited ? ' (edited)' : ''}</span>
+    <select aria-label="Encoding" value="" onchange={pickEncoding} disabled={busy}>
+      <option value="" hidden>{encodingLabel(file.encoding, file.bom)}</option>
+      <optgroup label="Reopen with" disabled={file.isNew}>
+        {#each REOPEN_WITH as choice, index (choice.label)}
+          <option value="reopen {index}">{choice.label}</option>
+        {/each}
+      </optgroup>
+      <optgroup label="Convert to" disabled={file.readOnly !== null}>
+        {#each CONVERT_TO as choice, index (choice.label)}
+          <option value="convert {index}">{choice.label}</option>
+        {/each}
+      </optgroup>
+    </select>
+    {#if file.lineEnding}
+      <select
+        aria-label="Line endings"
+        value=""
+        onchange={pickLineEnding}
+        disabled={busy || file.readOnly !== null}
+      >
+        <option value="" hidden>{LINE_ENDINGS[lineEnding]}</option>
+        <optgroup label="Convert to">
+          {#each UNIFORM_ENDINGS as ending (ending)}
+            <option value={ending}>{LINE_ENDINGS[ending]}</option>
           {/each}
         </optgroup>
       </select>
-      {#if file.lineEnding}
-        <select
-          aria-label="Line endings"
-          value=""
-          onchange={pickLineEnding}
-          disabled={busy || file.readOnly !== null}
-        >
-          <option value="" hidden>{LINE_ENDINGS[lineEnding]}</option>
-          <optgroup label="Convert to">
-            {#each UNIFORM_ENDINGS as ending (ending)}
-              <option value={ending}>{LINE_ENDINGS[ending]}</option>
-            {/each}
-          </optgroup>
-        </select>
-      {/if}
     {/if}
-    <span class="details">{file?.readOnly ? `Read-only: ${file.readOnly}` : ''}</span>
-    <span class="message" role="status">{message}</span>
+    <span class="details">{file.readOnly ? `Read-only: ${file.readOnly}` : ''}</span>
+    <span class="message" role="status" title={message}>{message}</span>
   </header>
   <main {@attach editor}></main>
 </div>

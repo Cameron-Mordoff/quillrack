@@ -6,7 +6,7 @@ use std::{
 };
 
 use tauri::{
-    AppHandle, Manager, WebviewWindow,
+    AppHandle, Manager, State, WebviewWindow,
     ipc::Channel,
     menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
 };
@@ -21,7 +21,7 @@ use crate::{
 const DIR: &str = "QUILLRACK_HARNESS_DIR";
 /// Set by scripts/mac-sandbox-check.sh: the one file that run may open.
 const ONLY: &str = "QUILLRACK_HARNESS_ONLY";
-/// `dialog` shows the real open dialog. Anything else opens the file directly.
+/// `dialog` shows the real dialogs. Anything else uses the files directly.
 const PICK: &str = "QUILLRACK_HARNESS_PICK";
 /// A file outside the sandbox that the app must not be able to read.
 const FORBIDDEN: &str = "QUILLRACK_HARNESS_FORBIDDEN";
@@ -38,14 +38,43 @@ pub fn open(app: &AppHandle, window: &WebviewWindow, documents: &Documents) -> O
     Some(open_only(&only, app, window, documents))
 }
 
+/// Takes the place of the save dialog, with the same limits as `open`. `Some(None)` means "cancelled".
+/// With `QUILLRACK_HARNESS_ONLY`, a copy goes beside that file with `.copy` at the end of its name.
+pub fn save_as(dialog: impl Fn(Option<PathBuf>, String) -> Option<PathBuf>) -> Option<Option<PathBuf>> {
+    if let Some(dir) = env::var_os(DIR) {
+        let dir = PathBuf::from(dir);
+        let name = next_line(&dir.join("save-as")).filter(|name| is_plain_name(name));
+        return Some(name.map(|name| dir.join(name)));
+    }
+    let mut copy = env::var_os(ONLY)?;
+    copy.push(".copy");
+    let copy = PathBuf::from(copy);
+    if !env::var(PICK).is_ok_and(|pick| pick == "dialog") {
+        return Some(Some(copy));
+    }
+    let name = copy.file_name()?.to_string_lossy().into_owned();
+    let picked = dialog(copy.parent().map(Path::to_path_buf), name);
+    Some(picked.filter(|path| path.file_name() == copy.file_name()))
+}
+
 /// Each call uses up one line of `<dir>/pick`, which holds the file names in order.
 fn next_in_folder(dir: &Path) -> Option<PathBuf> {
     let dir = fs::canonicalize(dir).ok()?;
-    let list = fs::read_to_string(dir.join("pick")).ok()?;
-    let (name, rest) = list.split_once('\n').unwrap_or((&list, ""));
-    fs::write(dir.join("pick"), rest).ok()?;
-    let path = fs::canonicalize(dir.join(name.trim())).ok()?;
+    let path = fs::canonicalize(dir.join(next_line(&dir.join("pick"))?)).ok()?;
     path.starts_with(&dir).then_some(path)
+}
+
+/// Takes the first line out of a file.
+fn next_line(file: &Path) -> Option<String> {
+    let list = fs::read_to_string(file).ok()?;
+    let (line, rest) = list.split_once('\n').unwrap_or((&list, ""));
+    fs::write(file, rest).ok()?;
+    Some(line.trim().to_owned())
+}
+
+/// Not empty, and nothing that could lead out of the folder.
+fn is_plain_name(name: &str) -> bool {
+    Path::new(name).file_name().is_some_and(|only| only == name)
 }
 
 /// The first launch opens the file and remembers it. Later launches reopen it from that token alone,
@@ -94,9 +123,10 @@ pub fn harness_scenario() -> Option<String> {
 /// Writes the result where scripts/harness.mjs waits for it. The rename makes it appear complete.
 /// Without a folder it goes to standard output, which works inside the macOS sandbox too.
 #[tauri::command]
-pub fn harness_report(report: String) -> Result<(), AppError> {
+pub fn harness_report(report: String, documents: State<'_, Documents>) -> Result<(), AppError> {
     let Some(dir) = env::var_os(DIR).map(PathBuf::from) else {
         report_sandbox();
+        println!("HARNESS backups={}", documents.interrupted_saves().len());
         println!("HARNESS report={report}");
         return Ok(());
     };
