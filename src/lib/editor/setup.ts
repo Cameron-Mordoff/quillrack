@@ -10,6 +10,7 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
+import { readEndings, trackLineEndings, type LineEnding } from './line-endings';
 
 const theme = EditorView.theme({
   '&': { height: '100%', color: 'var(--fg)', backgroundColor: 'var(--bg)' },
@@ -61,14 +62,18 @@ function cspNonce(): Extension {
 
 export interface EditorOptions {
   doc?: string | Text;
+  /** What Rust found in the file. */
+  lineEnding?: LineEnding;
   readOnly?: boolean;
   extensions?: Extension;
 }
 
 /** A new state per file, so undo can never bring back text from the previous one. */
-export function createState({ doc = '', readOnly = false, extensions = [] }: EditorOptions = {}): EditorState {
+export function createState(options: EditorOptions = {}): EditorState {
+  const { doc = '', lineEnding = 'lf', readOnly = false, extensions = [] } = options;
+  const endings = trackLineEndings(readEndings(doc, lineEnding));
   return EditorState.create({
     doc,
-    extensions: [extensions, editorExtensions(), EditorState.readOnly.of(readOnly), cspNonce()],
+    extensions: [extensions, endings, editorExtensions(), EditorState.readOnly.of(readOnly), cspNonce()],
   });
 }

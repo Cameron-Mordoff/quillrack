@@ -3,6 +3,7 @@ import { undo } from '@codemirror/commands';
 import { forceParsing, syntaxTreeAvailable } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { invoke } from '@tauri-apps/api/core';
+import { CONVERT_TO } from './encodings';
 import { testShortcuts } from './harness-shortcuts';
 
 type Scenario =
@@ -157,12 +158,15 @@ async function parseAhead(view: EditorView) {
   return { total: performance.now() - start, longest };
 }
 
+/** What a list in the toolbar shows for the open file. */
+const shown = (list: string) => text(`select[aria-label="${list}"] option`);
+
 /**
- * Picks from the encoding list, as a user would. Returns false if it is not offered.
+ * Picks from a list in the toolbar, as a user would. Returns false if it is not offered.
  * `meanwhile` runs while the app is still working on it.
  */
-async function pickEncoding(group: string, label: string, meanwhile = () => {}): Promise<boolean> {
-  const list = document.querySelector<HTMLSelectElement>('select[aria-label="Encoding"]');
+async function pick(name: string, group: string, label: string, meanwhile = () => {}): Promise<boolean> {
+  const list = document.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`);
   const options = list?.querySelectorAll<HTMLOptionElement>(`optgroup[label="${group}"] option`) ?? [];
   const option = [...options].find((option) => option.label === label);
   if (!list || !option) return false;
@@ -177,14 +181,31 @@ async function pickEncoding(group: string, label: string, meanwhile = () => {}):
 
 /** Saves the file as UTF-16 and then in its own encoding again. */
 async function convertAndBack() {
-  const original = text('select[aria-label="Encoding"] option');
+  const original = shown('Encoding');
   const other = original === 'UTF-16 LE with BOM' ? 'UTF-8' : 'UTF-16 LE with BOM';
-  const offered = [...document.querySelectorAll<HTMLOptionElement>('optgroup[label="Convert to"] option')];
-  if (!offered.some((option) => option.label === original)) return;
+  if (!CONVERT_TO.some((choice) => choice.label === original)) return;
   for (const label of [other, original]) {
-    if (!(await pickEncoding('Convert to', label))) throw new Error(`Cannot convert to ${label}`);
+    if (!(await pick('Encoding', 'Convert to', label))) throw new Error(`Cannot convert to ${label}`);
     // One of the two always has a BOM the other lacks, so even an empty file must be written.
     await save();
+  }
+}
+
+/** Saves the file with every other line ending, and undoes that each time. */
+async function convertLineEndingsAndUndo() {
+  const view = editor();
+  const original = shown('Line endings');
+  for (const label of ['LF', 'CRLF', 'CR']) {
+    if (label === original) continue;
+    if (!(await pick('Line endings', 'Convert to', label))) throw new Error(`Cannot convert to ${label}`);
+    if (shown('Line endings') !== label) throw new Error(`Still shows ${shown('Line endings')}, not ${label}`);
+    // Without line breaks there is nothing to change.
+    const expected = view.state.doc.lines > 1 ? 'Saved' : 'No changes to save';
+    await save(expected);
+    undo(view);
+    await task();
+    if (shown('Line endings') !== original) throw new Error(`Undo did not bring back ${original}`);
+    await save(expected);
   }
 }
 
@@ -192,8 +213,8 @@ async function convertAndBack() {
 async function reopenAsIs() {
   const view = editor();
   const { doc } = view.state;
-  const label = text('select[aria-label="Encoding"] option').replace(' with BOM', '');
-  const offered = await pickEncoding('Reopen with', label, () => {
+  const label = shown('Encoding').replace(' with BOM', '');
+  const offered = await pick('Encoding', 'Reopen with', label, () => {
     if (!view.state.readOnly) throw new Error('Typing is possible while the file is being reopened');
   });
   if (!offered) throw new Error(`Cannot reopen with ${label}`);
@@ -203,7 +224,7 @@ async function reopenAsIs() {
 
 /**
  * For every file: an unedited save writes nothing, an edit saves, and undoing it saves too.
- * So does converting it to another encoding and back.
+ * So does converting its line endings or its encoding, and back.
  * scripts/e2e.mjs then checks that the bytes on disk are what they were.
  */
 async function roundTrip(files: string[]) {
@@ -220,6 +241,7 @@ async function roundTrip(files: string[]) {
     await save();
     undo(view);
     await save();
+    await convertLineEndingsAndUndo();
     await convertAndBack();
     await reopenAsIs();
     editable.push(file);

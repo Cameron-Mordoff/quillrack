@@ -6,7 +6,7 @@ export function decode(bytes: ArrayBuffer | Uint8Array): string {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
-/** Editor text with `\n` line breaks, as UTF-8. Rust restores the line endings, encoding and BOM. */
+/** The text of a file as UTF-8, with its own line breaks. Rust adds the encoding and the BOM. */
 export function encode(text: string): Uint8Array {
   // TextEncoder silently replaces half of a surrogate pair with U+FFFD, which would lose data.
   if (!text.isWellFormed()) {
