@@ -263,6 +263,7 @@ mod tests {
         let (dir, path) = file_with("old");
         let link = dir.path().join("link.txt");
         fs::hard_link(&path, &link).unwrap();
+        assert_eq!(links(&path).unwrap(), 2, "this disk does not report hard links");
         replace(&path, b"new").unwrap();
         assert_eq!(fs::read(&link).unwrap(), b"new");
         assert_eq!(links(&path).unwrap(), 2);

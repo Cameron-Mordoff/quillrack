@@ -35,3 +35,4 @@ The new file holds the contents before it has the permissions of the original. S
 
 - **The owner of a file.** We have not tested whether a swap keeps it when someone else owns the file.
 - **Cloud-synced folders.** Not tested yet.
+- **Hard links on some network shares.** A Samba NAS we tested says that a file has one name when it has two. Quillrack then cannot know about the other name and swaps the file, so the other name keeps the old contents. Nothing on the client can find this out. Windows file sharing reports the names correctly.

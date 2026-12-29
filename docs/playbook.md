@@ -89,5 +89,7 @@ npm run shortcuts
   $env:TMP = '\\server\share\quillrack-test'; cargo test --manifest-path src-tauri/Cargo.toml; $env:TMP = $env:TEMP
   ```
 
+  On a Samba NAS, 40 of 44 tests passed on 2026-12-29, and none of the other four is a fault in Quillrack. The NAS does not report hard links, it ignores the two "deny" permissions that the tests set, and it words the permissions of the private temporary file differently.
+
 - **Browser shortcuts.** WebView2 reloads the page on F5 and Ctrl+R by default, which would lose unsaved text. `browserAcceleratorKeys` is off in `tauri.conf.json` to prevent that.
 - **App icons.** Edit the SVGs in `src-tauri/icons`, then run `npm run icons`. It uses a simpler drawing for 16 to 32 px and Apple's margins for macOS. `npm run tauri icon` alone would do neither, and it adds iOS, Android and Microsoft Store images.
