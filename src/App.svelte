@@ -1,7 +1,16 @@
 <script lang="ts">
-  import type { Text } from '@codemirror/state';
   import { EditorView, keymap } from '@codemirror/view';
   import type { Attachment } from 'svelte/attachments';
+  import {
+    contents,
+    convertLineEndings,
+    fileText,
+    lineEnding as lineEndingOf,
+    sameContents,
+    type Contents,
+    type LineEnding,
+    type UniformEnding,
+  } from './lib/editor/line-endings';
   import { createState, highlighting } from './lib/editor/setup';
   import { decode, encode } from './lib/editor/text';
   import { CONVERT_TO, encodingLabel, REOPEN_WITH } from './lib/encodings';
@@ -17,34 +26,35 @@
   } from './lib/ipc';
 
   let view: EditorView;
-  let savedText: Text;
+  let saved: Contents;
 
   let file = $state.raw<DocumentInfo | null>(null);
   let textEdited = $state(false);
+  let lineEnding = $state<LineEnding>('lf');
   let busy = $state(false);
   let message = $state('');
 
   /** Converting counts as a change, even if the text is the same. */
   const edited = $derived(textEdited || (file?.converted ?? false));
-  const details = $derived.by(() => {
-    if (!file) return '';
-    if (file.readOnly) return `Read-only: ${file.readOnly}`;
-    return file.lineEnding === 'crlf' ? 'CRLF' : 'LF';
-  });
+  const LINE_ENDINGS = { lf: 'LF', crlf: 'CRLF', cr: 'CR', mixed: 'Mixed' };
+  const UNIFORM_ENDINGS: UniformEnding[] = ['lf', 'crlf', 'cr'];
 
   const extensions = [
     keymap.of([
       { key: 'Mod-o', preventDefault: true, run: () => (void run(open), true) },
       { key: 'Mod-s', preventDefault: true, run: () => (void run(save), true) },
     ]),
-    EditorView.updateListener.of((update) => {
-      if (update.docChanged) textEdited = !update.state.doc.eq(savedText);
+    EditorView.updateListener.of(({ startState, state }) => {
+      const [before, now] = [contents(startState), contents(state)];
+      if (now.doc === before.doc && now.endings === before.endings) return;
+      textEdited = !sameContents(now, saved);
+      lineEnding = lineEndingOf(now);
     }),
   ];
 
   const editor: Attachment<HTMLElement> = (host) => {
     view = new EditorView({ parent: host, state: createState({ extensions }) });
-    savedText = view.state.doc;
+    saved = contents(view.state);
     view.focus();
     return () => view.destroy();
   };
@@ -95,10 +105,17 @@
   }
 
   function show(info: DocumentInfo, doc: string) {
-    const language = highlighting(info.name, info.size);
-    view.setState(createState({ doc, readOnly: info.readOnly !== null, extensions: [extensions, language] }));
+    view.setState(
+      createState({
+        doc,
+        lineEnding: info.lineEnding ?? 'lf',
+        readOnly: info.readOnly !== null,
+        extensions: [extensions, highlighting(info.name, info.size)],
+      }),
+    );
     performance.mark('open:shown');
-    savedText = view.state.doc;
+    saved = contents(view.state);
+    lineEnding = lineEndingOf(saved);
     textEdited = false;
     file = info;
   }
@@ -137,17 +154,27 @@
     void run(() => (action === 'reopen' ? reopenWith(choice.name) : convertTo(choice.name, choice.bom)));
   }
 
+  /** Changes only the editor. Undo brings the old endings back. */
+  function pickLineEnding(event: Event & { currentTarget: HTMLSelectElement }) {
+    const ending = UNIFORM_ENDINGS.find((ending) => ending === event.currentTarget.value);
+    event.currentTarget.value = '';
+    if (!ending || ending === lineEnding) return;
+    view.dispatch(convertLineEndings(ending));
+    message = textEdited ? `Save to write the file with ${LINE_ENDINGS[ending]} line endings` : '';
+    view.focus();
+  }
+
   async function save() {
     if (!file) {
       message = 'Open a file first. Saving a new file is not built yet.';
       return;
     }
-    const text = view.state.doc;
-    const written = await saveDocument(file.id, encode(text.toString()));
-    savedText = text;
+    const current = contents(view.state);
+    const written = await saveDocument(file.id, encode(fileText(current)));
+    saved = current;
     file = { ...file, converted: false };
     // Typing may have continued during the save.
-    textEdited = !view.state.doc.eq(savedText);
+    textEdited = !sameContents(contents(view.state), saved);
     message = written ? 'Saved' : 'No changes to save';
   }
 </script>
@@ -171,8 +198,23 @@
           {/each}
         </optgroup>
       </select>
+      {#if file.lineEnding}
+        <select
+          aria-label="Line endings"
+          value=""
+          onchange={pickLineEnding}
+          disabled={busy || file.readOnly !== null}
+        >
+          <option value="" hidden>{LINE_ENDINGS[lineEnding]}</option>
+          <optgroup label="Convert to">
+            {#each UNIFORM_ENDINGS as ending (ending)}
+              <option value={ending}>{LINE_ENDINGS[ending]}</option>
+            {/each}
+          </optgroup>
+        </select>
+      {/if}
     {/if}
-    <span class="details">{details}</span>
+    <span class="details">{file?.readOnly ? `Read-only: ${file.readOnly}` : ''}</span>
     <span class="message" role="status">{message}</span>
   </header>
   <main {@attach editor}></main>

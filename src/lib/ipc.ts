@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { LineEnding } from './editor/line-endings';
 
 /** Mirrors DocumentInfo in src-tauri/src/files/store.rs. */
 export interface DocumentInfo {
@@ -8,7 +9,8 @@ export interface DocumentInfo {
   /** Null for binary files. */
   encoding: string | null;
   bom: boolean;
-  lineEnding: 'lf' | 'crlf' | null;
+  /** When the file was opened. The editor keeps track after that. Null for binary files. */
+  lineEnding: LineEnding | null;
   /** Why the file can't be edited, or null if it can. */
   readOnly: string | null;
   /** The next save writes another encoding than the file has now. */
@@ -21,7 +23,7 @@ export const openDocument = () => invoke<DocumentInfo | null>('open_document');
 /** The text as UTF-8. Works once after each open or reopen, because Rust hands it over. */
 export const readDocument = (id: number) => invoke<ArrayBuffer>('read_document', { id });
 
-/** Resolves to false if the file already had this content and nothing was written. */
+/** The text must have the line breaks to write. Resolves to false if the file already had this content. */
 export const saveDocument = (id: number, text: Uint8Array) =>
   invoke<boolean>('save_document', text, { headers: { 'document-id': String(id) } });
 

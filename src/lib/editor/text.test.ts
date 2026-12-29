@@ -20,10 +20,6 @@ describe('decode and encode', () => {
     expect(throughEditor(bytes(text))).toEqual(bytes(text));
   });
 
-  it('normalizes CRLF to LF, which is what Rust expects back', () => {
-    expect(throughEditor(bytes('one\r\ntwo\r\n'))).toEqual(bytes('one\ntwo\n'));
-  });
-
   it('keeps a BOM character, because Rust has already dropped the real one', () => {
     expect(throughEditor(bytes('\ufeffone'))).toEqual(bytes('\ufeffone'));
   });

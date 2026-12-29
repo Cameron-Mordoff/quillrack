@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     charset::Charset,
-    format::{self, EncodeError, LineEnding, Loaded, ReadOnlyReason, TextFormat},
+    format::{self, EncodeError, LineEnding, Loaded, ReadOnlyReason},
 };
 use crate::{
     error::AppError,
@@ -29,10 +29,11 @@ struct OpenDocument {
     path: PathBuf,
     name: String,
     size: usize,
-    /// `None` for binary files.
+    /// How the next save writes the file. `None` for binary files.
     charset: Option<Charset>,
-    /// How the next save writes the file.
-    format: Result<TextFormat, ReadOnlyReason>,
+    /// As it was when the file was opened. The editor keeps track after that.
+    line_ending: Option<LineEnding>,
+    read_only: Option<ReadOnlyReason>,
     /// How the file on disk is written now. Differs from `charset` between converting and saving.
     charset_on_disk: Option<Charset>,
     /// The file on disk as we last read or wrote it.
@@ -64,9 +65,17 @@ impl OpenDocument {
             size: self.size,
             encoding: self.charset.map(Charset::name),
             bom: self.charset.is_some_and(|charset| charset.bom),
-            line_ending: self.format.ok().map(|format| format.line_ending),
-            read_only: self.format.err().map(|reason| reason.to_string()),
+            line_ending: self.line_ending,
+            read_only: self.read_only.map(|reason| reason.to_string()),
             converted: self.charset != self.charset_on_disk,
+        }
+    }
+
+    /// The encoding to save in, or an error if the file is open read-only.
+    fn editable(&self) -> Result<Charset, AppError> {
+        match (self.charset, self.read_only) {
+            (Some(charset), None) => Ok(charset),
+            _ => Err(AppError::ReadOnly { name: self.name.clone() }),
         }
     }
 }
@@ -140,13 +149,14 @@ impl Documents {
         }
         let bytes = self.access.read(path).map_err(failed)?;
         let (size, on_disk) = (bytes.len(), Sha256::digest(&bytes).into());
-        let Loaded { text, charset, format } = format::load(bytes, chosen);
+        let Loaded { text, charset, line_ending, read_only } = format::load(bytes, chosen);
         Ok(OpenDocument {
             path: path.to_path_buf(),
             name,
             size,
             charset,
-            format,
+            line_ending,
+            read_only,
             charset_on_disk: charset,
             on_disk,
             text: Some(text),
@@ -170,8 +180,7 @@ impl Documents {
     pub fn convert(&self, id: u32, charset: Charset) -> Result<DocumentInfo, AppError> {
         let mut open = self.lock();
         let document = open.documents.get_mut(&id).ok_or(AppError::NotOpen)?;
-        let format = document.format.map_err(|_| AppError::ReadOnly { name: document.name.clone() })?;
-        document.format = Ok(TextFormat { charset, ..format });
+        document.editable()?;
         document.charset = Some(charset);
         Ok(document.info(id))
     }
@@ -181,22 +190,23 @@ impl Documents {
         open.documents.get_mut(&id).and_then(|d| d.text.take()).ok_or(AppError::NotOpen)
     }
 
+    /// The text must have the line breaks to write.
     /// Returns false if the file already had these exact bytes, in which case nothing is written.
     pub fn save(&self, id: u32, text: &[u8]) -> Result<bool, AppError> {
         let mut open = self.lock();
         let document = open.documents.get_mut(&id).ok_or(AppError::NotOpen)?;
         let name = || document.name.clone();
 
-        let format = document.format.map_err(|_| AppError::ReadOnly { name: name() })?;
+        let charset = document.editable()?;
         // Until the editor has the text, what it sends belongs to an earlier reading of the file,
         // and could be written in the wrong encoding.
         if document.text.is_some() {
             return Err(AppError::InvalidText);
         }
-        let bytes = format::encode(text, format).map_err(|error| match error {
+        let bytes = format::encode(text, charset).map_err(|error| match error {
             EncodeError::InvalidText => AppError::InvalidText,
             EncodeError::Unmappable { line, column } => {
-                AppError::Unmappable { name: name(), encoding: format.charset.name(), line, column }
+                AppError::Unmappable { name: name(), encoding: charset.name(), line, column }
             }
         })?;
 
@@ -276,7 +286,7 @@ mod tests {
             if info.read_only.is_some() {
                 assert!(matches!(documents.save(info.id, b"x"), Err(AppError::ReadOnly { .. })), "{name}");
             } else {
-                let text = fixtures::as_editor_text(&text);
+                let text = text.into_bytes();
                 // Unedited: same bytes, and no write at all.
                 assert!(!documents.save(info.id, &text).unwrap(), "{name}");
                 // Edited and saved, then undone and saved: back to the original bytes.
@@ -356,7 +366,7 @@ mod tests {
         let documents = documents();
         let info = documents.open(&path).unwrap();
         assert_eq!((info.encoding, info.converted), (Some("windows-1252"), false));
-        let text = fixtures::as_editor_text(&documents.take_text(info.id).unwrap());
+        let text = documents.take_text(info.id).unwrap().into_bytes();
 
         let utf16 = Charset::named("UTF-16LE", true).unwrap();
         let windows_1252 = Charset::named("windows-1252", false).unwrap();
