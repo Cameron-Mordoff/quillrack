@@ -11,7 +11,7 @@ December 27, 2026. Intel Core i7-12700K, 32 GB, NVMe SSD, Windows 11 Pro build 2
 | Measure | Target | Result | |
 |---|---|---|---|
 | Warm start (10 runs) | under 1 s | 0.45 s median, 0.64 s slowest | Met |
-| Cold start after a reboot | under 1 s | Not measured yet | |
+| Cold start (1 run after a restart) | under 1 s | 0.47 s | Met |
 | Open a 10 MB file | under 1 s | 0.14 s | Met |
 | Typing, 10 MB, highlighting off (p95) | under 16 ms | 1.4 ms | Met |
 | Typing, 10 MB, highlighting on (p95) | under 16 ms | 23.3 ms | **Missed** |
@@ -60,6 +60,7 @@ Time the main thread spends per character, in ms, as median / p95. 200 character
 - Typing is simulated. Keyboard, operating system and display delay are not included, and neither is the final drawing step.
 - Only JSON highlighting was tested. Other languages may be slower.
 - Word wrap was off.
+- Cold start is a single run on each machine. Two more runs on each were as fast as warm starts, so they are not counted.
 
 ## macOS
 
@@ -70,7 +71,7 @@ December 29, 2026. Apple M4, 24 GB, macOS 27.2.1 (26B131), 60 Hz display.
 | Measure | Target | Result | |
 |---|---|---|---|
 | Warm start (10 runs) | under 1 s | 0.28 s median, 0.58 s slowest | Met |
-| Cold start after a reboot | under 1 s | Not measured yet | |
+| Cold start (1 run after a restart) | under 1 s | 0.74 s | Met |
 | Open a 10 MB file | under 1 s | 0.04 s | Met |
 | Typing, 10 MB, highlighting off (p95) | under 16 ms | 4 ms | Met |
 | Typing, 10 MB, highlighting on (p95) | under 16 ms | 23 ms | **Missed** |

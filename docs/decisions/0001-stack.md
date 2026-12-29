@@ -1,7 +1,7 @@
 # 0001: Tauri 2 with CodeMirror 6
 
 Date: 2026-12-29
-Status: proposed
+Status: accepted
 
 ## Decision
 
@@ -13,6 +13,7 @@ Phase 0 tested the two things that could have ruled it out: speed on large files
 
 | Question | Windows 11 (i7-12700K) | macOS 27 (M4) |
 |---|---|---|
+| Cold start after a restart, target under 1 s | 0.47 s | 0.74 s |
 | Warm start, target under 1 s | 0.45 s | 0.28 s |
 | Open 10 MB, target under 1 s | 0.14 s | 0.04 s |
 | Open 100 MB | 1.50 s | 0.26 s |
@@ -21,8 +22,6 @@ Phase 0 tested the two things that could have ruled it out: speed on large files
 | Open, save, restart and reopen in the App Sandbox | Does not apply | Passed |
 
 Every test file comes back byte for byte on both systems, or opens read-only. A failed save leaves the original unchanged. The Windows installer is 2 MB.
-
-Cold start after a reboot is still to be measured. It would change this decision only if it took more than 2 seconds.
 
 Details: `docs/measurements/phase-0.md`.
 

@@ -1,6 +1,6 @@
 # Quillrack: project handoff
 
-Status: Phase 0 in progress. Prepared December 27, 2026.
+Status: Phase 0 finished December 29, 2026. Next: plan Phase 1. Prepared December 27, 2026.
 Place this file at `docs/HANDOFF.md`. `CLAUDE.md` goes in the repo root.
 
 ## 1. What this is
@@ -173,7 +173,7 @@ Content scoring reads only the first 64 KB. It runs on paste into an empty tab a
 
 ## 7. Performance targets
 
-Measure on release builds and record the hardware. These are goals, not results.
+Measure on release builds and record the hardware. These are goals. The results are in `docs/measurements/phase-0.md`.
 
 | Measure | Target |
 |---|---|
