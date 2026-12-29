@@ -21,8 +21,17 @@ On Windows the menu never receives a shortcut while the editor has focus, so the
 ## What it requires
 
 - Every shortcut in a menu must also be in the command list that the page uses. If one is missing, it does nothing on Windows.
-- A command must not run from both the page and the menu. The app test has to check that.
+- A command must not run from both the page and the menu. `npm run e2e` checks that the page runs and claims every shortcut, and `npm run shortcuts` checks it with real keys and the real menu.
+- Shortcuts have to work when something else in the window has focus, such as a list in the status bar. The page therefore also listens on the window, for keys that the editor did not get.
+
+## How it is built
+
+- `src/shared/commands.ts` holds the list of commands and turns it into shortcuts and menu entries. `src/lib/commands/commands.ts` has Quillrack's commands and its menu.
+- The page sends the menu to Rust before it draws anything. Rust builds it and reports what was picked.
+- Cut, Copy, Paste and what macOS expects in every app are native items. On Windows, the first three press the real keys, so the page never sees the menu pick.
+- Exit on Windows is the native Close item. The native Quit item would end the app without asking about unsaved changes.
+- Menu items are never grayed out. A command that cannot run says why in the status bar.
 
 ## Not tested yet
 
-What happens when something other than the editor has focus. Check this when the real menus are built.
+Real keys with the focus outside the editor, and picks in the real menu. `npm run e2e` checks the first only with events made inside the page.

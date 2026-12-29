@@ -4,11 +4,21 @@ mod files;
 mod harness;
 mod shared;
 
-use tauri::{Manager, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewWindowBuilder, ipc::Channel};
+
+use shared::menu;
+
+/// Not async, so it runs on the main thread, where menus are made.
+#[tauri::command]
+fn set_menu(app: AppHandle, menu: Vec<menu::MenuEntry>, ran: Channel<String>) -> Result<(), String> {
+    menu::show(&app, &menu, ran).map_err(|error| error.to_string())
+}
 
 pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(menu::MenuListener::default())
+        .on_menu_event(menu::forward)
         .setup(|app| {
             let backups = app.path().app_local_data_dir()?.join("backups");
             app.manage(files::Documents::new(shared::file_access::platform(backups)));
@@ -19,6 +29,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            set_menu,
             files::new_document,
             files::open_document,
             files::read_document,
@@ -32,8 +43,6 @@ pub fn run() {
             harness::harness_scenario,
             #[cfg(feature = "harness")]
             harness::harness_report,
-            #[cfg(feature = "harness")]
-            harness::harness_menu,
         ])
         .run(tauri::generate_context!());
 

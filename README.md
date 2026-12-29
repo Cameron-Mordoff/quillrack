@@ -38,6 +38,7 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 - **UTF-8, UTF-16 and older encodings.** Files in encodings such as Windows-1252 are detected and saved back the same way. You can reopen a file with another encoding, or convert it.
 - **Line endings stay as they are.** LF, CRLF and CR all work, and in a file that mixes them every line keeps its own. Converting them is your choice, and you can undo it.
 - **Read-only when unsure.** A file it can't save safely, such as a binary file or one with invalid characters, opens read-only and says why.
+- **Native menus and shortcuts.** Every command is in the menu bar of your system. The status bar shows the cursor position, encoding and line endings, and lets you change the last two.
 - **Large files.** Tested with files up to 100 MB.
 
 ### Planned for 1.0

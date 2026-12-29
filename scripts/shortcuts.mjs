@@ -1,20 +1,27 @@
-// Shows whether the page, the native menu or both receive a shortcut. You press the keys that the app asks for.
+// Checks that real key presses and the real menu run each command exactly once. You press and click.
 //   npm run shortcuts
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { root, runScenario } from './harness.mjs';
 
-console.log('Press each shortcut that the window asks for, once. Nothing you press opens or saves a file.\n');
-const { outcomes, userAgent } = await runScenario({ kind: 'shortcuts' }, {}, undefined, 600);
+console.log('Do what the window asks for, once each. Nothing you press or choose opens or saves a file.');
+console.log('The last step replaces what is on your clipboard.\n');
+const { outcomes, userAgent } = await runScenario({ kind: 'shortcuts' }, {}, undefined, 1200);
 
-const lines = [userAgent, '', 'Shortcut  Page claims it  Page  Menu  Reloaded'];
-for (const { shortcut, claimed, page, menu, reloaded } of outcomes) {
-  const cells = [shortcut.padEnd(10), (claimed ? 'yes' : 'no').padEnd(16), String(page).padEnd(6)];
-  lines.push(cells.join('') + String(menu).padEnd(6) + (reloaded ? 'YES' : 'no'));
+const columns = [40, 12, 18, 6, 6, 0];
+const row = (cells) => cells.map((cell, index) => String(cell).padEnd(columns[index])).join('');
+const lines = [userAgent, '', row(['What', 'From', 'Command', 'Page', 'Menu', 'Result'])];
+let failed = 0;
+for (const { what, from, expected, command, page, menu, reloaded } of outcomes) {
+  const ok = command === expected && page + menu === (expected ? 1 : 0) && !reloaded;
+  if (!ok) failed++;
+  lines.push(row([what, from, command ?? '-', page, menu, reloaded ? 'RELOADED' : ok ? 'ok' : 'WRONG']));
 }
+lines.push('', failed ? `RESULT: ${failed} FAILED` : 'RESULT: passed');
 console.log(lines.join('\n'));
 
 const folder = join(root, 'bench-data');
 mkdirSync(folder, { recursive: true });
 writeFileSync(join(folder, 'shortcuts.txt'), lines.join('\n'));
 console.log('\nSaved to bench-data/shortcuts.txt');
+process.exit(failed ? 1 : 0);

@@ -4,6 +4,7 @@
   "description": "What the editor window may call: our own document commands and nothing else.",
   "windows": ["main"],
   "permissions": [
+    "allow-set-menu",
     "allow-new-document",
     "allow-open-document",
     "allow-read-document",

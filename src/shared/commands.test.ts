@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { accelerator, CommandRegistry, type Command } from './commands';
+
+const command = (id: string, more: Partial<Command> = {}): Command => ({ id, title: id, run: () => {}, ...more });
+
+describe('CommandRegistry', () => {
+  it('runs a command and says where it came from', () => {
+    const ran: string[] = [];
+    const registry = new CommandRegistry([command('a.b', { run: (source) => ran.push(source) })]);
+    registry.run('a.b', 'menu');
+    registry.run('a.b', 'page');
+    expect(ran).toEqual(['menu', 'page']);
+    expect(() => registry.run('a.c', 'page')).toThrow('a.c');
+  });
+
+  it('refuses two commands with the same ID or the same shortcut', () => {
+    expect(() => new CommandRegistry([command('a'), command('a')])).toThrow('Two commands are called a');
+    const clash = [command('a', { key: 'Mod-y' }), command('b', { key: 'Mod-b', mac: 'Mod-y' })];
+    expect(() => new CommandRegistry(clash, false)).not.toThrow();
+    expect(() => new CommandRegistry(clash, true)).toThrow('Two commands use Mod-y');
+  });
+
+  it('finds a group by the start of the ID', () => {
+    const registry = new CommandRegistry([command('a.b.c'), command('a.b.d'), command('a.bc'), command('a.b')]);
+    expect(registry.group('a.b').map(({ id }) => id)).toEqual(['a.b.c', 'a.b.d']);
+  });
+
+  it('makes menu entries with the short title and the shortcut of the system', () => {
+    const redo = command('redo', { title: 'Redo it', label: 'Redo', key: 'Mod-y', mac: 'Mod-Shift-z' });
+    const entry = { kind: 'command', id: 'redo', title: 'Redo' };
+    expect(new CommandRegistry([redo], false).menuEntry('redo')).toEqual({ ...entry, shortcut: 'CmdOrCtrl+Y' });
+    expect(new CommandRegistry([redo], true).menuEntry('redo')).toEqual({ ...entry, shortcut: 'CmdOrCtrl+Shift+Z' });
+    expect(new CommandRegistry([command('a')]).menuEntry('a')).toEqual({ kind: 'command', id: 'a', title: 'a' });
+  });
+
+  it('translates shortcuts for native menus', () => {
+    expect(accelerator('Mod-Shift-s')).toBe('CmdOrCtrl+Shift+S');
+    expect(accelerator('Alt-ArrowUp')).toBe('Alt+ArrowUp');
+    expect(accelerator('F3')).toBe('F3');
+  });
+});

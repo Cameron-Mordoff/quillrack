@@ -2,6 +2,7 @@ fn main() {
     // Listing the commands makes Tauri deny them unless capabilities/main.json allows them.
     #[cfg(not(feature = "harness"))]
     let commands = &[
+        "set_menu",
         "new_document",
         "open_document",
         "read_document",
@@ -14,6 +15,7 @@ fn main() {
     ];
     #[cfg(feature = "harness")]
     let commands = &[
+        "set_menu",
         "new_document",
         "open_document",
         "read_document",
@@ -25,7 +27,6 @@ fn main() {
         "close_document",
         "harness_scenario",
         "harness_report",
-        "harness_menu",
     ];
 
     // Tauri leaves a generated file per command, and would list the harness ones in a later normal build.
