@@ -16,8 +16,9 @@ export function createCommands(workspace: Workspace, mac: boolean): Command[] {
     // Ctrl on a Mac too, as in Safari and Finder.
     { id: 'tab.next', title: 'Next Tab', key: 'Ctrl-Tab', run: () => workspace.cycle(1) },
     { id: 'tab.previous', title: 'Previous Tab', key: 'Ctrl-Shift-Tab', run: () => workspace.cycle(-1) },
-    { id: 'tab.moveRight', title: 'Move Tab Right', key: 'Mod-Shift-PageDown', run: () => workspace.moveActive(1) },
-    { id: 'tab.moveLeft', title: 'Move Tab Left', key: 'Mod-Shift-PageUp', run: () => workspace.moveActive(-1) },
+    // None on a Mac: MacBooks have no Page Up key, and Cmd+Shift with Fn+Up did nothing when we tried it.
+    { id: 'tab.moveRight', title: 'Move Tab Right', key: 'Mod-Shift-PageDown', mac: '', run: () => workspace.moveActive(1) },
+    { id: 'tab.moveLeft', title: 'Move Tab Left', key: 'Mod-Shift-PageUp', mac: '', run: () => workspace.moveActive(-1) },
 
     // Both ask about unsaved changes. The native menu items would not.
     ...(mac

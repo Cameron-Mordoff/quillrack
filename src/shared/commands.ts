@@ -21,7 +21,7 @@ export interface Command {
   label?: string;
   /** In CodeMirror's notation, where `Mod` is Cmd on a Mac and Ctrl elsewhere. */
   key?: string;
-  /** Replaces `key` on a Mac. */
+  /** Replaces `key` on a Mac. Empty for no shortcut there. */
   mac?: string;
   run: (source: Source) => void;
 }

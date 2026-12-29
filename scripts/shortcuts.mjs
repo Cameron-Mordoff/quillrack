@@ -14,10 +14,10 @@ const columns = [40, 12, 18, 6, 6, 0];
 const row = (cells) => cells.map((cell, index) => String(cell).padEnd(columns[index])).join('');
 const lines = [userAgent, '', row(['What', 'From', 'Command', 'Page', 'Menu', 'Result'])];
 let failed = 0;
-for (const { what, from, expected, command, page, menu, reloaded } of outcomes) {
+for (const { what, from, expected, command, seen, page, menu, reloaded } of outcomes) {
   const ok = command === expected && page + menu === (expected ? 1 : 0) && !reloaded;
   if (!ok) failed++;
-  lines.push(row([what, from, command ?? '-', page, menu, reloaded ? 'RELOADED' : ok ? 'ok' : 'WRONG']));
+  lines.push(row([what, from, command ?? '-', page, menu, reloaded ? 'RELOADED' : ok ? 'ok' : `WRONG, the page saw: ${seen ?? 'no key'}`]));
 }
 lines.push('', failed ? `RESULT: ${failed} FAILED` : 'RESULT: passed');
 console.log(lines.join('\n'));

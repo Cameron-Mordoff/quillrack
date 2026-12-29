@@ -16,6 +16,8 @@ interface Step {
 interface Outcome extends Step, Record<Source, number> {
   /** The command that ran. */
   command?: string;
+  /** The last key that reached the page. */
+  seen?: string;
   /** F5 and Ctrl+R must never reload the page, because that would lose unsaved text. */
   reloaded: boolean;
 }
@@ -111,7 +113,12 @@ export async function testShortcuts(
   });
   window.addEventListener(
     'keydown',
-    ({ key }) => (pressed ||= !['Control', 'Meta', 'Shift', 'Alt'].includes(key)),
+    ({ key, ctrlKey, metaKey, shiftKey, altKey }) => {
+      if (['Control', 'Meta', 'Shift', 'Alt'].includes(key)) return;
+      pressed = true;
+      const held = [ctrlKey && 'Ctrl', metaKey && 'Cmd', altKey && 'Alt', shiftKey && 'Shift', key];
+      if (current) current.seen = held.filter(Boolean).join('+');
+    },
     true,
   );
 
