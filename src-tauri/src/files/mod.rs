@@ -4,42 +4,68 @@ mod charset;
 mod format;
 mod store;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use tauri::{
     AppHandle, State, WebviewWindow,
     ipc::{InvokeBody, Request, Response},
 };
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 pub use store::{DocumentInfo, Documents};
 
 use self::charset::Charset;
 use crate::error::AppError;
 
-/// An empty document. It gets a file when it is saved for the first time.
-#[tauri::command]
-pub fn new_document(documents: State<'_, Documents>) -> DocumentInfo {
-    documents.create()
+/// The files of one open dialog. One that cannot be opened does not stop the others.
+#[derive(Default, Serialize)]
+pub struct Opened {
+    documents: Vec<DocumentInfo>,
+    failed: Vec<AppError>,
 }
 
-/// Shows the system open dialog. Returns nothing if the user cancels.
+impl Opened {
+    pub fn new(documents: &Documents, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
+        paths.into_iter().map(|path| documents.open(path.as_ref())).collect()
+    }
+}
+
+impl FromIterator<Result<DocumentInfo, AppError>> for Opened {
+    fn from_iter<T: IntoIterator<Item = Result<DocumentInfo, AppError>>>(results: T) -> Self {
+        let mut opened = Self::default();
+        for result in results {
+            match result {
+                Ok(info) => opened.documents.push(info),
+                Err(error) => opened.failed.push(error),
+            }
+        }
+        opened
+    }
+}
+
+/// An empty document. It gets a file when it is saved for the first time.
+#[tauri::command]
+pub fn new_document(name: String, documents: State<'_, Documents>) -> DocumentInfo {
+    documents.create(name)
+}
+
+/// Shows the system open dialog. Returns nothing to open if the user cancels.
 #[tauri::command(async)]
-pub fn open_document(
-    app: AppHandle,
-    window: WebviewWindow,
-    documents: State<'_, Documents>,
-) -> Result<Option<DocumentInfo>, AppError> {
+pub fn open_documents(app: AppHandle, window: WebviewWindow, documents: State<'_, Documents>) -> Opened {
     #[cfg(feature = "harness")]
     if let Some(opened) = crate::harness::open(&app, &window, &documents) {
         return opened;
     }
 
-    let picked = app.dialog().file().set_parent(&window).blocking_pick_file();
-    let Some(path) = picked.and_then(|file| file.into_path().ok()) else {
-        return Ok(None);
-    };
-    documents.open(&path).map(Some)
+    let picked = app.dialog().file().set_parent(&window).blocking_pick_files().unwrap_or_default();
+    Opened::new(&documents, picked.into_iter().filter_map(|file| file.into_path().ok()))
+}
+
+/// Opens the file that was closed last. Returns nothing if there is none.
+#[tauri::command(async)]
+pub fn reopen_closed_document(documents: State<'_, Documents>) -> Result<Option<DocumentInfo>, AppError> {
+    documents.reopen_closed()
 }
 
 /// Hands over the text once, as UTF-8 without a BOM. Rust does not keep a second copy.
@@ -85,6 +111,49 @@ pub fn save_document_as(
     let ask = |folder, name| crate::harness::save_as(ask).unwrap_or_else(|| ask(folder, name));
 
     ask(folder, name).map(|path| documents.save_as(id, &path, &bytes)).transpose()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Answer {
+    Save,
+    Discard,
+    Cancel,
+}
+
+/// Asks what to do with unsaved changes. Every way out other than the first two buttons is Cancel.
+#[tauri::command(async)]
+pub fn ask_to_save(
+    id: u32,
+    app: AppHandle,
+    window: WebviewWindow,
+    documents: State<'_, Documents>,
+) -> Result<Answer, AppError> {
+    let question = format!("Do you want to save the changes to \"{}\"?", documents.name(id)?);
+    #[cfg(feature = "harness")]
+    if let Some(answer) = crate::harness::answer() {
+        return Ok(answer);
+    }
+
+    let warning = "Your changes will be lost if you don't save them.";
+    // macOS shows the title as the bold first line. On Windows it is the title of the window.
+    let (title, message) = if cfg!(target_os = "macos") {
+        (question, warning.to_owned())
+    } else {
+        ("Quillrack".to_owned(), format!("{question}\n\n{warning}"))
+    };
+    let [save, discard, cancel] = ["Save", "Don't Save", "Cancel"].map(str::to_owned);
+    let dialog = app.dialog().message(message).title(title).parent(&window);
+    let dialog = dialog.kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::YesNoCancelCustom(
+        save.clone(),
+        discard.clone(),
+        cancel,
+    ));
+    Ok(match dialog.blocking_show_with_result() {
+        MessageDialogResult::Custom(button) if button == save => Answer::Save,
+        MessageDialogResult::Custom(button) if button == discard => Answer::Discard,
+        _ => Answer::Cancel,
+    })
 }
 
 /// Where the originals are of files whose save was cut off, for example by a power cut.

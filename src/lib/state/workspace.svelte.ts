@@ -1,5 +1,6 @@
-import type { Extension } from '@codemirror/state';
+import type { EditorState, Extension } from '@codemirror/state';
 import { EditorView, type Command as EditorCommand } from '@codemirror/view';
+import { isMac } from '../../shared/commands';
 import {
   contents,
   convertLineEndings,
@@ -11,53 +12,64 @@ import {
   type UniformEnding,
 } from '../editor/line-endings';
 import { positionOf } from '../editor/position';
-import { createState, highlighting, languageOf } from '../editor/setup';
+import { createState, highlighting } from '../editor/setup';
 import { decode, encode } from '../editor/text';
 import { encodingLabel } from '../encodings';
 import {
+  askToSave,
   closeDocument,
+  closeWindow,
   convertDocument,
   errorMessage,
   interruptedSaves,
   newDocument,
-  openDocument,
+  openDocuments,
+  quit,
   readDocument,
+  reopenClosedDocument,
   reopenDocumentAs,
   saveDocument,
   saveDocumentAs,
   type DocumentInfo,
 } from '../ipc';
+import { untitledName } from './names';
+import { Tab } from './tab.svelte';
 
 export const LINE_ENDINGS: Record<LineEnding, string> = { lf: 'LF', crlf: 'CRLF', cr: 'CR', mixed: 'Mixed' };
 
-/** The open file and its editor. Its methods never throw: what goes wrong ends up in `message`. */
+/**
+ * The open files and the one editor that shows them. Its methods never throw: what goes wrong ends
+ * up in `message`. The user can type, and change to another tab, while a method waits for Rust.
+ */
 export class Workspace {
-  file: DocumentInfo;
-  lineEnding: LineEnding;
+  /** Never empty. */
+  tabs: readonly Tab[];
+  active: Tab;
   message = $state('');
   busy = $state(false);
   position = $state.raw({ line: 1, column: 1, selected: 0, cursors: 1 });
-  #textEdited = $state(false);
-  /** Converting counts as a change, even if the text is the same. */
-  readonly edited = $derived.by(() => this.#textEdited || this.file.converted);
-  readonly language = $derived.by(() => languageOf(this.file.name, this.file.size));
+  /** Whether closing the app now could lose something. */
+  readonly unsaved = $derived.by(() => this.busy || this.tabs.some((tab) => tab.edited));
 
   #view!: EditorView;
-  #saved!: Contents;
   #extensions: Extension = [];
+  #running: Promise<void> = Promise.resolve();
+  #leaving = false;
+  /** Takes the place of the last tab. Kept for the next time if the user cancels. */
+  #spare?: DocumentInfo;
 
   /** `first` is the empty document to start with. */
   constructor(first: DocumentInfo) {
-    this.file = $state.raw(first);
-    this.lineEnding = $state(first.lineEnding ?? 'lf');
+    const tab = new Tab(first, this.#createState(first, ''));
+    this.tabs = $state.raw([tab]);
+    this.active = $state.raw(tab);
   }
 
   /** Puts the editor into the page. Returns what removes it again. */
   attach(host: HTMLElement, extensions: Extension): () => void {
     this.#extensions = [extensions, this.#watch()];
-    const state = createState({ lineEnding: this.lineEnding, extensions: this.#extensions });
-    this.#view = new EditorView({ parent: host, state });
-    this.#saved = contents(state);
+    this.active.state = this.#createState(this.active.file, '');
+    this.#view = new EditorView({ parent: host, state: this.active.state });
     this.#view.focus();
     void interruptedSaves().then((backups) => {
       if (backups.length) this.message = `A save was cut off. The version from before is at ${backups.join(', ')}`;
@@ -70,9 +82,29 @@ export class Workspace {
       if (docChanged || selectionSet) this.position = positionOf(state);
       const [before, now] = [contents(startState), contents(state)];
       if (now.doc === before.doc && now.endings === before.endings) return;
-      this.#textEdited = !sameContents(now, this.#saved);
-      this.lineEnding = lineEnding(now);
+      this.active.textEdited = !sameContents(now, this.active.saved);
+      this.active.lineEnding = lineEnding(now);
     });
+  }
+
+  #createState(info: DocumentInfo, doc: string): EditorState {
+    return createState({
+      doc,
+      lineEnding: info.lineEnding ?? 'lf',
+      readOnly: info.readOnly !== null,
+      extensions: [this.#extensions, highlighting(info.name, info.size)],
+    });
+  }
+
+  #stateOf(tab: Tab): EditorState {
+    return tab === this.active ? this.#view.state : tab.state;
+  }
+
+  #setState(tab: Tab, state: EditorState): void {
+    tab.state = state;
+    if (tab !== this.active) return;
+    this.#view.setState(state);
+    this.position = positionOf(state);
   }
 
   /** For commands that CodeMirror already has, such as undo. */
@@ -82,95 +114,206 @@ export class Workspace {
   }
 
   /** One file operation at a time, and every failure is shown. */
-  async #run(action: () => Promise<void>): Promise<void> {
-    if (this.busy) return;
+  #run(action: () => Promise<void>): Promise<void> {
+    if (this.busy) return Promise.resolve();
     this.busy = true;
     this.message = '';
-    try {
-      await action();
-    } catch (error) {
-      this.message = errorMessage(error);
-    } finally {
-      this.busy = false;
-      this.#view.focus();
-    }
-  }
-
-  /** Says why something is not possible for a file that is open read-only. */
-  #refuses(): boolean {
-    if (this.file.readOnly) this.message = `"${this.file.name}" is open read-only: ${this.file.readOnly}`;
-    return this.file.readOnly !== null;
-  }
-
-  create = () =>
-    this.#run(async () => {
-      if (this.edited) {
-        this.message = 'Save or undo your changes before starting a new file.';
-        return;
+    const run = async () => {
+      try {
+        await action();
+      } catch (error) {
+        this.message = errorMessage(error);
+      } finally {
+        this.busy = false;
+        this.#view.focus();
       }
-      const previous = this.file;
-      this.#show(await newDocument(), '');
-      await closeDocument(previous.id);
-    });
+    };
+    return (this.#running = run());
+  }
+
+  // Tabs
+
+  activate(tab: Tab): void {
+    if (tab !== this.active) {
+      this.#park();
+      this.#show(tab);
+      if (!this.busy) this.message = '';
+    }
+    this.#view.focus();
+  }
+
+  /** Takes over what only the editor knows about the active tab. */
+  #park(): void {
+    this.active.state = this.#view.state;
+    this.active.scroll = this.#view.scrollSnapshot();
+  }
+
+  #show(tab: Tab): void {
+    this.active = tab;
+    this.#setState(tab, tab.state);
+    if (tab.scroll) this.#view.dispatch({ effects: tab.scroll });
+    performance.mark('open:shown');
+  }
+
+  /** `step` is 1 for the next tab and -1 for the previous one. Goes round at the ends. */
+  cycle(step: 1 | -1): void {
+    const { length } = this.tabs;
+    const next = this.tabs[(this.tabs.indexOf(this.active) + step + length) % length];
+    if (next) this.activate(next);
+  }
+
+  /** Moves a tab to another place. A place that does not exist changes nothing. */
+  move(tab: Tab, index: number): void {
+    if (index < 0 || index >= this.tabs.length || this.tabs[index] === tab) return;
+    this.tabs = this.tabs.filter((other) => other !== tab).toSpliced(index, 0, tab);
+  }
+
+  moveActive(step: 1 | -1): void {
+    this.move(this.active, this.tabs.indexOf(this.active) + step);
+  }
+
+  #newName(): string {
+    return untitledName(this.tabs.filter(({ file }) => file.isNew).map(({ file }) => file.name));
+  }
+
+  // Opening
+
+  create = () => this.#run(async () => this.#add(await newDocument(this.#newName()), ''));
 
   open = () =>
     this.#run(async () => {
-      if (this.edited) {
-        this.message = 'Save or undo your changes before opening another file.';
-        return;
-      }
-      const next = await openDocument();
-      if (!next) return;
-
+      const { documents, failed } = await openDocuments();
       // The marks cost nothing, and show in the profiler and the benchmarks.
       performance.mark('open:info');
-      const doc = await readText(next);
-      // Typing is possible while the dialog is open. Don't replace what was typed.
-      if (this.edited) {
-        await closeDocument(next.id);
-        this.message = `"${next.name}" was not opened, because the current text has unsaved changes.`;
-        return;
-      }
-      const previous = this.file;
-      this.#show(next, doc);
-      await closeDocument(previous.id);
+      for (const info of documents) await this.#open(info);
+      this.message = failed.map(errorMessage).join(' ');
     });
 
-  #show(info: DocumentInfo, doc: string): void {
-    const state = createState({
-      doc,
-      lineEnding: info.lineEnding ?? 'lf',
-      readOnly: info.readOnly !== null,
-      extensions: [this.#extensions, highlighting(info.name, info.size)],
+  reopenClosed = () =>
+    this.#run(async () => {
+      const info = await reopenClosedDocument();
+      if (info) await this.#open(info);
+      else this.message = 'There is no closed file to reopen.';
     });
-    this.#view.setState(state);
-    performance.mark('open:shown');
-    this.#saved = contents(state);
-    this.lineEnding = lineEnding(this.#saved);
-    this.position = positionOf(state);
-    this.#textEdited = false;
-    this.file = info;
+
+  async #open(info: DocumentInfo): Promise<void> {
+    const open = this.tabs.find(({ file }) => file.id === info.id);
+    if (open) this.activate(open);
+    else this.#add(info, await readText(info));
+  }
+
+  #add(info: DocumentInfo, doc: string): void {
+    const tab = new Tab(info, this.#createState(info, doc));
+    const { active } = this;
+    if (active.untouched && !info.isNew) {
+      this.tabs = this.tabs.map((other) => (other === active ? tab : other));
+      void closeDocument(active.file.id);
+    } else {
+      this.#park();
+      this.tabs = [...this.tabs, tab];
+    }
+    this.#show(tab);
+  }
+
+  // Closing
+
+  closeTab = (tab: Tab = this.active) => {
+    // Nothing is left to close but the window.
+    if (this.tabs.length === 1 && tab.untouched) return isMac ? this.closeWindow() : this.quit();
+    return this.#run(async () => void (await this.#close([tab])));
+  };
+
+  /** Only for macOS, where the app stays open. The window comes back with an empty new file. */
+  closeWindow = () =>
+    this.#leave(async () => {
+      if (await this.#close(this.tabs)) await closeWindow();
+    });
+
+  quit = () =>
+    this.#leave(async () => {
+      if (await this.#settle(this.tabs)) await quit();
+    });
+
+  /** Waits for a running file operation instead of ignoring the user. */
+  async #leave(action: () => Promise<void>): Promise<void> {
+    if (this.#leaving) return;
+    this.#leaving = true;
+    while (this.busy) await this.#running;
+    await this.#run(action);
+    this.#leaving = false;
+  }
+
+  /** Returns false if the user cancels, and then every tab stays. */
+  async #close(closing: readonly Tab[]): Promise<boolean> {
+    // Made before asking, so that nothing can be typed between the last answer and closing.
+    if (this.tabs.every((tab) => closing.includes(tab))) this.#spare ??= await newDocument('Untitled');
+    if (!(await this.#settle(closing))) return false;
+
+    const index = this.tabs.indexOf(this.active);
+    let left = this.tabs.filter((tab) => !closing.includes(tab));
+    if (!left.length && this.#spare) {
+      left = [new Tab(this.#spare, this.#createState(this.#spare, ''))];
+      this.#spare = undefined;
+    }
+    this.tabs = left;
+    const next = left[Math.min(index, left.length - 1)];
+    if (next && !left.includes(this.active)) this.#show(next);
+    for (const { file } of closing) await closeDocument(file.id);
+    return true;
+  }
+
+  /** Asks about each tab with unsaved changes. Returns false if the user cancels. */
+  async #settle(tabs: readonly Tab[]): Promise<boolean> {
+    const discarded = new Map<Tab, Contents>();
+    // Something typed after the answer is a new change, so it is asked about again.
+    const isOpen = (tab: Tab) => {
+      const answered = discarded.get(tab);
+      return tab.edited && !(answered && sameContents(contents(this.#stateOf(tab)), answered));
+    };
+    for (let tab = tabs.find(isOpen); tab; tab = tabs.find(isOpen)) {
+      this.activate(tab);
+      const asked = contents(this.#stateOf(tab));
+      const answer = await askToSave(tab.file.id);
+      if (answer === 'cancel') return false;
+      if (answer === 'discard') discarded.set(tab, asked);
+      else if (!(await this.#save(tab))) return false;
+    }
+    return true;
+  }
+
+  // The active file
+
+  /** Says why something is not possible for a file that is open read-only. */
+  #refuses({ file }: Tab): boolean {
+    if (file.readOnly) this.message = `"${file.name}" is open read-only: ${file.readOnly}`;
+    return file.readOnly !== null;
   }
 
   /** Reads the same bytes in another way. Nothing is written. */
   reopenWith = (encoding: string) =>
     this.#run(async () => {
-      if (this.file.isNew) {
+      const tab = this.active;
+      if (tab.file.isNew) {
         this.message = 'A new file has not been saved yet, so there is nothing to reopen.';
         return;
       }
-      if (this.edited) {
+      if (tab.edited) {
         this.message = 'Save or undo your changes before reopening the file.';
         return;
       }
       // Text typed while the file is being read again would be lost, so typing is off until it is done.
       const before = this.#view.state;
-      this.#view.setState(createState({ doc: before.doc, readOnly: true, extensions: this.#extensions }));
+      this.#setState(tab, createState({ doc: before.doc, readOnly: true, extensions: this.#extensions }));
       try {
-        const info = await reopenDocumentAs(this.file.id, encoding);
-        this.#show(info, await readText(info));
+        const info = await reopenDocumentAs(tab.file.id, encoding);
+        const state = this.#createState(info, await readText(info));
+        this.#setState(tab, state);
+        tab.saved = contents(state);
+        tab.lineEnding = lineEnding(tab.saved);
+        tab.textEdited = false;
+        tab.file = info;
       } catch (error) {
-        this.#view.setState(before);
+        this.#setState(tab, before);
         throw error;
       }
     });
@@ -178,44 +321,50 @@ export class Workspace {
   /** Keeps the text, and writes it in another encoding on the next save. */
   convertTo = (encoding: string, bom: boolean) =>
     this.#run(async () => {
-      if (this.#refuses()) return;
-      this.file = await convertDocument(this.file.id, encoding, bom);
-      if (this.file.converted) this.message = `Save to write the file as ${encodingLabel(encoding, bom)}`;
+      const tab = this.active;
+      if (this.#refuses(tab)) return;
+      tab.file = await convertDocument(tab.file.id, encoding, bom);
+      if (tab.file.converted) this.message = `Save to write the file as ${encodingLabel(encoding, bom)}`;
     });
 
   /** Changes only the editor. Undo brings the old endings back. */
   convertLineEndings = (ending: UniformEnding) =>
     this.#run(async () => {
-      if (this.#refuses() || ending === this.lineEnding) return;
+      const tab = this.active;
+      if (this.#refuses(tab) || ending === tab.lineEnding) return;
       this.#view.dispatch(convertLineEndings(ending));
-      if (this.#textEdited) this.message = `Save to write the file with ${LINE_ENDINGS[ending]} line endings`;
+      if (tab.textEdited) this.message = `Save to write the file with ${LINE_ENDINGS[ending]} line endings`;
     });
 
-  save = () => this.#run(() => (this.file.isNew ? this.#saveAs() : this.#save()));
-  saveAs = () => this.#run(() => this.#saveAs());
+  save = () => this.#run(async () => void (await this.#save(this.active)));
+  saveAs = () => this.#run(async () => void (await this.#saveAs(this.active)));
 
-  async #save(): Promise<void> {
-    if (this.#refuses()) return;
-    const current = contents(this.#view.state);
-    const written = await saveDocument(this.file.id, encode(fileText(current)));
-    this.#markSaved(current, { ...this.file, converted: false });
+  /** Returns false if the file is not saved after this. */
+  async #save(tab: Tab): Promise<boolean> {
+    if (this.#refuses(tab)) return false;
+    if (tab.file.isNew) return this.#saveAs(tab);
+    const current = contents(this.#stateOf(tab));
+    const written = await saveDocument(tab.file.id, encode(fileText(current)));
+    this.#markSaved(tab, current, { ...tab.file, converted: false });
     this.message = written ? 'Saved' : 'No changes to save';
+    return true;
   }
 
-  async #saveAs(): Promise<void> {
-    if (this.#refuses()) return;
-    const current = contents(this.#view.state);
-    const info = await saveDocumentAs(this.file.id, encode(fileText(current)));
-    if (!info) return;
-    this.#markSaved(current, info);
+  async #saveAs(tab: Tab): Promise<boolean> {
+    if (this.#refuses(tab)) return false;
+    const current = contents(this.#stateOf(tab));
+    const info = await saveDocumentAs(tab.file.id, encode(fileText(current)));
+    if (!info) return false;
+    this.#markSaved(tab, current, info);
     this.message = 'Saved';
+    return true;
   }
 
-  #markSaved(current: Contents, info: DocumentInfo): void {
-    this.#saved = current;
-    this.file = info;
+  #markSaved(tab: Tab, current: Contents, info: DocumentInfo): void {
+    tab.saved = current;
+    tab.file = info;
     // Typing may have continued during the save.
-    this.#textEdited = !sameContents(contents(this.#view.state), current);
+    tab.textEdited = !sameContents(contents(this.#stateOf(tab)), current);
   }
 }
 

@@ -2,6 +2,8 @@
   import { untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import StatusBar from './components/StatusBar.svelte';
+  import TabBar from './components/TabBar.svelte';
+  import { setTitle, setUnsaved } from './lib/ipc';
   import type { Workspace } from './lib/state/workspace.svelte';
   import { shortcuts, type CommandRegistry } from './shared/commands';
 
@@ -10,12 +12,14 @@
   /** Untracked, or Svelte would build a new editor, without the text, when a value used here changes. */
   const editor: Attachment<HTMLElement> = (host) =>
     untrack(() => workspace.attach(host, shortcuts(commands)));
+
+  const { file, edited } = $derived(workspace.active);
+  $effect(() => void setTitle(`${edited ? '\u25cf ' : ''}${file.name} - Quillrack`));
+  $effect(() => void setUnsaved(workspace.unsaved));
 </script>
 
 <div class="app">
-  <header>
-    <span class="name">{workspace.file.name}{workspace.edited ? ' (edited)' : ''}</span>
-  </header>
+  <TabBar {workspace} {commands} />
   <main {@attach editor}></main>
   <StatusBar {workspace} {commands} />
 </div>
@@ -25,14 +29,6 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-  }
-  header {
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--border);
-    font-size: 13px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   main {
     flex: 1;

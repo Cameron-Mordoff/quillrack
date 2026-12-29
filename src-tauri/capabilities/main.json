@@ -1,18 +1,24 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "What the editor window may call: our own document commands and nothing else.",
+  "description": "What the editor window may call: our own commands and nothing else.",
   "windows": ["main"],
   "permissions": [
     "allow-set-menu",
     "allow-new-document",
-    "allow-open-document",
+    "allow-open-documents",
+    "allow-reopen-closed-document",
     "allow-read-document",
     "allow-save-document",
     "allow-save-document-as",
+    "allow-ask-to-save",
     "allow-interrupted-saves",
     "allow-reopen-document-as",
     "allow-convert-document",
-    "allow-close-document"
+    "allow-close-document",
+    "allow-set-unsaved",
+    "allow-set-title",
+    "allow-close-window",
+    "allow-quit"
   ]
 }

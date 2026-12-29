@@ -21,6 +21,9 @@ pub enum AppError {
     #[error("\"{name}\" could not be created: {source}")]
     Create { name: String, source: io::Error },
 
+    #[error("\"{name}\" is open in another tab. Close that tab first, or choose another name.")]
+    OpenElsewhere { name: String },
+
     #[error("This file has no name yet. Use Save As.")]
     Unnamed,
 
@@ -67,6 +70,7 @@ impl AppError {
             Self::TooLarge { .. } => "tooLarge",
             Self::Save { .. } => "save",
             Self::Create { .. } => "create",
+            Self::OpenElsewhere { .. } => "openElsewhere",
             Self::Unnamed => "unnamed",
             Self::Displaced { .. } => "displaced",
             Self::ChangedOnDisk { .. } => "changedOnDisk",

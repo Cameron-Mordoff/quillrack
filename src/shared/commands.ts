@@ -38,7 +38,6 @@ export type MenuEntry =
 export type NativeItem =
   | 'about'
   | 'bringAllToFront'
-  | 'closeWindow'
   | 'copy'
   | 'cut'
   | 'fullscreen'
@@ -46,7 +45,6 @@ export type NativeItem =
   | 'hideOthers'
   | 'minimize'
   | 'paste'
-  | 'quit'
   | 'services'
   | 'showAll'
   | 'zoom';

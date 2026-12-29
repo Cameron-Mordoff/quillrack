@@ -5,7 +5,8 @@
   import { isMac, type CommandRegistry } from '../shared/commands';
 
   const { workspace, commands }: { workspace: Workspace; commands: CommandRegistry } = $props();
-  const file = $derived(workspace.file);
+  const tab = $derived(workspace.active);
+  const file = $derived(tab.file);
 
   /** The lists show the current value and run a command. They never hold a value themselves. */
   function pick(event: Event & { currentTarget: HTMLSelectElement }) {
@@ -56,11 +57,11 @@
       onkeydown={openFirst}
       disabled={workspace.busy || file.readOnly !== null}
     >
-      <option value="" hidden>{LINE_ENDINGS[workspace.lineEnding]}</option>
+      <option value="" hidden>{LINE_ENDINGS[tab.lineEnding]}</option>
       {@render choices('Convert to', 'lineEnding', false)}
     </select>
   {/if}
-  <span class="language">{workspace.language}</span>
+  <span class="language">{tab.language}</span>
 </footer>
 
 <style>

@@ -4,13 +4,14 @@ import { forceParsing, syntaxTreeAvailable } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { invoke } from '@tauri-apps/api/core';
 import { CONVERT_TO } from './encodings';
-import type { CommandRegistry } from '../shared/commands';
+import { isMac, type CommandRegistry } from '../shared/commands';
 import { checkShortcuts, testShortcuts } from './harness-shortcuts';
 import type { Workspace } from './state/workspace.svelte';
 
 type Scenario =
   | { kind: 'startup' }
-  | { kind: 'open'; files: [string] }
+  /** Opens all the files, and measures the last one. */
+  | { kind: 'open'; files: string[] }
   /**
    * `pace` is the pause after each character in ms. Zero means one character per frame.
    * `parseAhead` finishes parsing the whole file before typing starts.
@@ -19,8 +20,10 @@ type Scenario =
   | { kind: 'roundtrip'; files: string[] }
   /** `saveAs` holds what to answer in each save dialog, in order. An empty answer cancels. */
   | { kind: 'saveAs'; files: [string]; saveAs: string[] }
+  /** Several files at once, questions about unsaved changes, and closing. See scripts/e2e.mjs. */
+  | { kind: 'tabs' }
   /** Asks someone to press shortcuts. */
-  | { kind: 'shortcuts' }
+  | { kind: 'shortcuts'; only: string[] }
   /**
    * Adds `line` at the end and saves. The result holds the message the user would see.
    * `pause` is how long to wait in ms once the file is open, so the script can change it first.
@@ -58,6 +61,14 @@ let app: App;
 
 const text = (selector: string) => document.querySelector(selector)?.textContent ?? '';
 
+const tabName = () => text('.tab.active .name').trim();
+
+function expectTab(name: string | undefined, edited = false): void {
+  const shown = `${tabName()}${document.querySelector('.tab.active.edited') ? ' (edited)' : ''}`;
+  const expected = `${name}${edited ? ' (edited)' : ''}`;
+  if (shown !== expected) throw new Error(`Expected the tab ${expected}, got ${shown}. ${text('.message')}`);
+}
+
 const idle = () => until(() => !app.workspace.busy, 'the app to be idle');
 
 /**
@@ -86,8 +97,8 @@ async function openFile(file: string, seconds?: number) {
   performance.clearMarks();
   const start = performance.now();
   await command('file.open');
-  await until(() => text('.name') === file || text('.message') !== '', 'the file to open', seconds);
-  if (text('.name') !== file) throw new Error(`Expected ${file}, got: ${text('.name')} ${text('.message')}`);
+  await until(() => tabName() === file || text('.message') !== '', 'the file to open', seconds);
+  expectTab(file);
   const end = await painted();
   await idle();
 
@@ -239,6 +250,9 @@ async function reopenAsIs() {
 async function roundTrip(files: string[]) {
   const editable: string[] = [];
   for (const file of files) {
+    // Not after the last one, so that it stays visible.
+    if (editable.length) await command('tab.close');
+    await idle();
     await openFile(file);
     if (text('.read-only')) {
       const message = await runSave();
@@ -265,37 +279,173 @@ async function saveAs(files: [string], answers: string[]) {
   const view = editor();
   const type = (insert: string) =>
     view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });
-  const expectName = (name: string | undefined) => {
-    if (text('.name') !== name) throw new Error(`Expected ${name}, got ${text('.name')}`);
-  };
 
-  expectName('Untitled');
+  expectTab('Untitled');
   type('hello\n');
   await save(); // Has no name yet, so this must ask for one.
-  expectName(created);
+  expectTab(created);
   type('again\n');
   await save();
 
   await command('file.new');
   await idle();
-  expectName('Untitled');
+  expectTab('Untitled');
   if (view.state.doc.length) throw new Error('The new file is not empty');
   type('kept');
   await command('file.save'); // Cancelled.
   await idle();
-  expectName('Untitled (edited)');
+  expectTab('Untitled', true);
   if (text('.message')) throw new Error(`Cancelling says: ${text('.message')}`);
   undo(view);
 
   await openFile(files[0]);
   type('copy\n');
   if ((await runSave('file.saveAs')) !== 'Saved') throw new Error(text('.message'));
-  expectName(copied);
+  expectTab(copied);
   type('more\n');
   await save();
   if ((await runSave('file.saveAs')) !== 'Saved') throw new Error(text('.message'));
-  expectName(replaced);
+  expectTab(replaced);
   await save('No changes to save');
+}
+
+/** Drags a tab with the mouse to the middle of another one, and a little further. */
+function dragTab(from: number, to: number): void {
+  const elements = [...document.querySelectorAll('.tab')];
+  const middle = (index: number) => {
+    const { left, width } = elements[index]?.getBoundingClientRect() ?? new DOMRect();
+    return left + width / 2;
+  };
+  const send = (target: EventTarget | undefined, type: string, clientX: number, buttons: number) =>
+    target?.dispatchEvent(new PointerEvent(type, { clientX, buttons, button: 0, bubbles: true }));
+  const end = middle(to) + Math.sign(to - from) * 2;
+  send(elements[from], 'pointerdown', middle(from), 1);
+  send(window, 'pointermove', end, 1);
+  send(window, 'pointerup', end, 0);
+}
+
+/** scripts/e2e.mjs has the files, and the answers to each dialog in the same order as here. */
+async function testTabs(): Promise<object> {
+  const view = editor();
+  const run = async (id: string) => {
+    await command(id);
+    await idle();
+    await task();
+  };
+  const type = async (insert: string) => {
+    view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });
+    await task();
+  };
+  const expectTabs = (names: string, active: string, edited = false) => {
+    const shown = [...document.querySelectorAll('.tab .name')].map((tab) => tab.textContent?.trim()).join();
+    if (shown !== names) throw new Error(`Expected the tabs ${names}, got ${shown}. ${text('.message')}`);
+    expectTab(active, edited);
+  };
+  const expectText = (expected: string) => {
+    if (view.state.doc.toString() !== expected) throw new Error(`Wrong text in ${tabName()}`);
+  };
+  /** Asks for closing the way the system does. The page answers through the workspace. */
+  const systemClose = async (quit: boolean) => {
+    await invoke('harness_close', { quit });
+    await task(100);
+    await idle();
+  };
+
+  // Two files from one dialog. The first takes the place of the empty new file.
+  await run('file.open');
+  expectTabs('a.txt,long.txt', 'long.txt');
+  const long = view.state.doc.toString();
+
+  // Every tab has its own text, undo history, selection and scroll position.
+  const anchor = view.state.doc.line(500).from;
+  view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
+  for (let i = 0; i < 5; i++) await painted();
+  const { scrollTop } = view.scrollDOM;
+  await type('edit');
+  await run('tab.next');
+  expectTabs('a.txt,long.txt', 'a.txt');
+  const a = view.state.doc.toString();
+  if (a === long) throw new Error('Both tabs have the same text');
+  undo(view); // Must not reach into the other tab.
+  expectText(a);
+  await type('edit');
+  undo(view);
+  await task();
+  expectTab('a.txt');
+  await run('tab.previous');
+  for (let i = 0; i < 5; i++) await painted();
+  expectTab('long.txt', true);
+  expectText(`${long}edit`);
+  if (view.state.selection.main.head !== anchor) throw new Error('The cursor moved');
+  const moved = Math.abs(view.scrollDOM.scrollTop - scrollTop);
+  if (scrollTop < 1000 || moved > 2) throw new Error(`Scrolled from ${scrollTop} by ${moved}`);
+  undo(view);
+  await task();
+  expectTab('long.txt');
+
+  // A file that is open already gets no second tab.
+  await run('file.open');
+  expectTabs('a.txt,long.txt', 'a.txt');
+
+  await run('tab.moveRight');
+  expectTabs('long.txt,a.txt', 'a.txt');
+  dragTab(0, 1);
+  await task();
+  expectTabs('a.txt,long.txt', 'long.txt');
+  dragTab(1, 0);
+  await task();
+  expectTabs('long.txt,a.txt', 'long.txt');
+  dragTab(0, 1);
+
+  // Nothing is closed after Cancel, a cancelled save dialog or a save that fails.
+  await run('file.new');
+  await type('kept');
+  expectTabs('a.txt,long.txt,Untitled', 'Untitled', true);
+  for (const expected of ['', '', 'open in another tab']) {
+    await run('tab.close');
+    expectTabs('a.txt,long.txt,Untitled', 'Untitled', true);
+    expectText('kept');
+    const message = text('.message');
+    if (expected ? !message.includes(expected) : message) throw new Error(`Expected "${expected}": ${message}`);
+  }
+  // Something typed while the question is open is not part of the answer, so it is asked again.
+  app.commands.run('tab.close', 'menu'); // Don't Save, twice.
+  await type('typed late');
+  await idle();
+  expectTabs('a.txt,long.txt', 'long.txt');
+
+  await type('saved by closing\n');
+  await run('tab.close'); // Save.
+  expectTabs('a.txt', 'a.txt');
+  await run('file.reopen');
+  expectTabs('a.txt,long.txt', 'long.txt');
+  expectText(`${long}saved by closing\n`);
+
+  // The system's close button asks about every tab, and one Cancel keeps them all.
+  await type('second\n');
+  await run('tab.next');
+  await type('never saved\n');
+  await systemClose(false); // Don't Save, then Cancel.
+  expectTabs('a.txt,long.txt', 'long.txt', true);
+
+  if (isMac) {
+    await systemClose(true); // Cancel.
+    expectTabs('a.txt,long.txt', 'a.txt', true);
+    // The app stays open without a window, and the files can be opened again.
+    await systemClose(false); // Don't Save, then Save.
+    expectTabs('Untitled', 'Untitled');
+    await until(() => document.visibilityState === 'hidden', 'the window to close');
+    await run('file.reopen');
+    await run('file.reopen');
+    expectTabs('long.txt,a.txt', 'a.txt');
+    expectText(a);
+    await run('tab.moveLeft');
+    await type('never saved\n');
+    await run('tab.next');
+    await type('third\n');
+  }
+  // runHarness now quits: Don't Save for a.txt, then Save for long.txt.
+  return { long: app.workspace.tabs[1] === app.workspace.active ? view.state.doc.toString() : '' };
 }
 
 async function run(scenario: Scenario): Promise<object> {
@@ -313,7 +463,7 @@ async function run(scenario: Scenario): Promise<object> {
     return {};
   }
 
-  if (scenario.kind === 'shortcuts') return testShortcuts(editor(), app.commands);
+  if (scenario.kind === 'shortcuts') return testShortcuts(editor(), app.commands, scenario.only);
 
   if (scenario.kind === 'append') {
     await openFile(scenario.files[0], 300); // Someone may have to pick it in the dialog.
@@ -322,10 +472,13 @@ async function run(scenario: Scenario): Promise<object> {
     const insert = `${scenario.line}\n`;
     view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });
     const message = scenario.copy ? await runSave('file.saveAs', 300) : await runSave();
-    return { message, name: text('.name') };
+    return { message, name: tabName() };
   }
 
-  const open = await openFile(scenario.files[0]);
+  if (scenario.kind === 'tabs') return testTabs();
+
+  for (const file of scenario.files.slice(0, -1)) await openFile(file);
+  const open = await openFile(scenario.files.at(-1) ?? '');
   const view = editor();
   if (scenario.kind === 'open') {
     const start = performance.now();
@@ -357,4 +510,5 @@ export async function runHarness(ready: number, handedOver: App): Promise<void> 
   };
   const result = await run(JSON.parse(scenario) as Scenario).catch((error: unknown) => ({ error: String(error) }));
   await invoke('harness_report', { report: JSON.stringify({ ...context, ...result }) });
+  if (scenario.includes('"kind":"tabs"')) await invoke('harness_close', { quit: true });
 }

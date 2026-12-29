@@ -10,7 +10,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::{
     error::AppError,
-    files::{DocumentInfo, Documents},
+    files::{Answer, DocumentInfo, Documents, Opened},
 };
 
 /// Set by scripts/harness.mjs: a temp folder that holds copies of the test files.
@@ -22,16 +22,14 @@ const PICK: &str = "QUILLRACK_HARNESS_PICK";
 /// A file outside the sandbox that the app must not be able to read.
 const FORBIDDEN: &str = "QUILLRACK_HARNESS_FORBIDDEN";
 
-type Opened = Result<Option<DocumentInfo>, AppError>;
-
 /// Takes the place of the open dialog. `None` means "not a test run, show the real dialog".
 /// Every mode refuses files outside the test, so a broken test cannot touch the user's own files.
 pub fn open(app: &AppHandle, window: &WebviewWindow, documents: &Documents) -> Option<Opened> {
     if let Some(dir) = env::var_os(DIR) {
-        return Some(next_in_folder(Path::new(&dir)).map(|path| documents.open(&path)).transpose());
+        return Some(Opened::new(documents, next_in_folder(Path::new(&dir))));
     }
     let only = PathBuf::from(env::var_os(ONLY)?);
-    Some(open_only(&only, app, window, documents))
+    Some(open_only(&only, app, window, documents).transpose().into_iter().collect())
 }
 
 /// Takes the place of the save dialog, with the same limits as `open`. `Some(None)` means "cancelled".
@@ -53,11 +51,24 @@ pub fn save_as(dialog: impl Fn(Option<PathBuf>, String) -> Option<PathBuf>) -> O
     Some(picked.filter(|path| path.file_name() == copy.file_name()))
 }
 
-/// Each call uses up one line of `<dir>/pick`, which holds the file names in order.
-fn next_in_folder(dir: &Path) -> Option<PathBuf> {
-    let dir = fs::canonicalize(dir).ok()?;
-    let path = fs::canonicalize(dir.join(next_line(&dir.join("pick"))?)).ok()?;
-    path.starts_with(&dir).then_some(path)
+/// Takes the place of the question about unsaved changes. Each one uses up a line of `<dir>/answers`.
+/// `dialog` asks for real.
+pub fn answer() -> Option<Answer> {
+    let dir = PathBuf::from(env::var_os(DIR)?);
+    Some(match next_line(&dir.join("answers")).as_deref() {
+        Some("save") => Answer::Save,
+        Some("discard") => Answer::Discard,
+        Some("dialog") => return None,
+        _ => Answer::Cancel,
+    })
+}
+
+/// Each call uses up one line of `<dir>/pick`. It holds a file name, or several with `|` between them.
+fn next_in_folder(dir: &Path) -> Vec<PathBuf> {
+    let Ok(dir) = fs::canonicalize(dir) else { return Vec::new() };
+    let names = next_line(&dir.join("pick")).unwrap_or_default();
+    let paths = names.split('|').filter_map(|name| fs::canonicalize(dir.join(name)).ok());
+    paths.filter(|path| path.starts_with(&dir) && path.is_file()).collect()
 }
 
 /// Takes the first line out of a file.
@@ -75,7 +86,12 @@ fn is_plain_name(name: &str) -> bool {
 
 /// The first launch opens the file and remembers it. Later launches reopen it from that token alone,
 /// which is what the app has to do after a restart. The file name is unique to each run of the script.
-fn open_only(only: &Path, app: &AppHandle, window: &WebviewWindow, documents: &Documents) -> Opened {
+fn open_only(
+    only: &Path,
+    app: &AppHandle,
+    window: &WebviewWindow,
+    documents: &Documents,
+) -> Result<Option<DocumentInfo>, AppError> {
     let name = only.file_name().unwrap_or_default();
     let token_error = |source| AppError::Reopen { source };
     let data = app.path().app_data_dir().map_err(|error| token_error(std::io::Error::other(error)))?;
@@ -130,6 +146,23 @@ pub fn harness_report(report: String, documents: State<'_, Documents>) -> Result
     fs::write(&partial, report)
         .and_then(|()| fs::rename(&partial, &done))
         .map_err(|source| AppError::Save { name: "result.json".into(), source })
+}
+
+/// Closes the window the way the system does. `quit` is for Quit in the Dock of a Mac.
+#[tauri::command]
+pub fn harness_close(quit: bool, window: WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if quit {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        // SAFETY: Commands that are not async run on the main thread, as AppKit needs.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, terminate: std::ptr::null_mut::<AnyObject>()];
+        }
+        return Ok(());
+    }
+    let _ = quit;
+    window.close().map_err(|error| error.to_string())
 }
 
 fn outcome(result: std::io::Result<()>) -> String {

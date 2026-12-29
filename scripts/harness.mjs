@@ -12,15 +12,17 @@ const app = join(root, 'src-tauri/target', process.env.HARNESS_PROFILE ?? 'relea
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * `files` maps the name to open to the file to copy. `inspect` runs while the app is still open
- * and gets the folder and the process ID. `seconds` is how long the scenario may take.
+ * `files` maps the name to open to the file to copy. `inspect` runs while the app is still open and
+ * gets the folder, the process ID and a function that waits until the app ends by itself.
+ * `seconds` is how long the scenario may take. `scenario.pick` holds what to pick in each open dialog.
  */
 export async function runScenario(scenario, files = {}, inspect = () => ({}), seconds = 60) {
   if (!existsSync(app)) throw new Error('Build it first: npm run build:harness');
   const dir = mkdtempSync(join(tmpdir(), 'quillrack-harness-'));
   for (const [target, source] of Object.entries(files)) copyFileSync(source, join(dir, target));
-  writeFileSync(join(dir, 'pick'), Object.keys(files).join('\n'));
+  writeFileSync(join(dir, 'pick'), (scenario.pick ?? Object.keys(files)).join('\n'));
   if (scenario.saveAs) writeFileSync(join(dir, 'save-as'), scenario.saveAs.join('\n'));
+  if (scenario.answers) writeFileSync(join(dir, 'answers'), scenario.answers.join('\n'));
 
   const result = join(dir, 'result.json');
   const env = {
@@ -30,6 +32,12 @@ export async function runScenario(scenario, files = {}, inspect = () => ({}), se
   };
   const launched = Date.now();
   const child = spawn(app, [], { env, stdio: 'ignore' });
+  const ended = async () => {
+    for (const end = Date.now() + 10_000; child.exitCode === null; await sleep(20)) {
+      if (Date.now() > end) throw new Error('The app did not end by itself in 10 seconds');
+    }
+    return child.exitCode;
+  };
   try {
     while (!existsSync(result)) {
       if (Date.now() - launched > seconds * 1000) throw new Error(`No result after ${seconds} seconds`);
@@ -38,7 +46,7 @@ export async function runScenario(scenario, files = {}, inspect = () => ({}), se
     }
     const { error, ready, ...report } = JSON.parse(readFileSync(result, 'utf8'));
     if (error) throw new Error(error);
-    return { startup: ready - launched, ...report, ...(await inspect(dir, child.pid)) };
+    return { startup: ready - launched, ...report, ...(await inspect(dir, child.pid, ended)) };
   } finally {
     child.kill();
     await sleep(700); // Lets WebView2 close, so the next run starts clean.
