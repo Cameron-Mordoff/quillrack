@@ -1,0 +1,48 @@
+Quillrack sandbox check, 2026-12-29 12:57
+macOS 27.2.1 (26B131), arm64, file chosen by: dialog
+
+INFO  Gatekeeper: assessments enabled
+PASS  the test script runs before the app touches it
+1. The sandbox is on
+PASS  signed
+PASS  the window draws
+PASS  the app is in its own container
+PASS  a file nobody picked cannot be read
+2. Open and save
+      >>> Pick this file in the dialog: ~/quillrack-check.HCtqBx/quillrack-check-20261229-125728.sh
+PASS  the app saved the file
+PASS  the app remembered the file
+PASS  a file beside it cannot be created
+PASS  contents
+PASS  permissions
+PASS  access control list
+PASS  extended attribute
+PASS  no attributes were added
+PASS  the script still runs
+3. A save that fails, after a restart
+PASS  the sandbox had forgotten the file
+PASS  the app reopened the file without a dialog
+PASS  the app says the save failed
+PASS  contents are unchanged
+4. Save after another restart
+PASS  the sandbox had forgotten the file
+PASS  the app reopened the file without a dialog
+PASS  the app saved the file
+PASS  contents
+PASS  no attributes were added
+PASS  the script still runs
+INFO  bookmark stale:false
+5. For information
+INFO  the bookmark survives a rebuild with an ad-hoc signature: yes
+INFO  a file that is already locked reopens: no
+INFO  without the executable entitlement, saved: yes, quarantine mark: 0082;6b341f05;quillrack-harness;
+INFO  the script runs: yes
+      >>> Pick the same file once more: ~/quillrack-check.HCtqBx/quillrack-check-20261229-125728.sh
+INFO  the same, picked in the dialog, saved: yes, quarantine mark: 0082;6b341f0b;quillrack-harness;
+INFO  the script runs: yes
+INFO  a downloaded file, saved: yes, mark before: 0081;00000000;Safari;, after: 0081;6b341f0c;quillrack-harness;
+PASS  contents
+INFO  the window draws without the network entitlement: no
+
+RESULT: passed
+

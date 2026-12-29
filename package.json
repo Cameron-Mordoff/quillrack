@@ -13,7 +13,10 @@
     "test": "vitest run",
     "tauri": "tauri",
     "build:harness": "tauri build --no-bundle --features harness --config src-tauri/tauri.harness.conf.json",
+    "build:sandbox": "tauri build --bundles app --features harness --config src-tauri/tauri.harness.conf.json --config src-tauri/tauri.sandbox.conf.json",
+    "mac:sandbox": "bash scripts/mac-sandbox-check.sh",
     "bench": "node scripts/bench.mjs",
+    "bench:all": "node scripts/bench-all.mjs",
     "e2e": "node scripts/e2e.mjs",
     "licenses": "node scripts/check-npm-licenses.mjs"
   },

@@ -96,17 +96,22 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       # The app checks run even if a unit test failed, so one run shows every problem.
+      # The bundle holds a signed copy. The plain binary beside it runs outside the sandbox.
+      - run: npm run build:sandbox -- --debug
+        id: build
+        if: ${{ !cancelled() }}
       - name: Round-trip every fixture in the real app
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run e2e
+      - name: Open, save and reopen a file inside the App Sandbox
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run mac:sandbox -- --auto
+      # Only checks that measuring works. The numbers from a CI machine mean nothing.
+      - name: Run one short benchmark
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          npm run build:harness -- --debug
-          npm run e2e
-      - name: Launch inside the App Sandbox
-        if: ${{ !cancelled() }}
-        run: |
-          npm run tauri build -- --debug --bundles app --features harness \
-            --config src-tauri/tauri.harness.conf.json --config src-tauri/tauri.sandbox.conf.json
-          bash scripts/mac-sandbox-smoke.sh src-tauri/target/debug/bundle/macos/Quillrack.app
+          node scripts/gen-bench-files.mjs
+          npm run bench -- open json-10mb.json 1
 
   macos-universal:
     name: macOS universal build

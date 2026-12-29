@@ -21,13 +21,29 @@ if (!['startup', 'open', 'typing'].includes(kind) || (kind !== 'startup' && !sou
   process.exit(2);
 }
 
+/** Every process on a Mac as [pid, memory in MB, name]. `top` reports the same figure as Activity Monitor. */
+function macProcesses() {
+  const scale = { B: 1 / 2 ** 20, K: 1 / 1024, M: 1, G: 1024 };
+  return execFileSync('top', ['-l', '1', '-stats', 'pid,mem,command'])
+    .toString()
+    .split('\n')
+    .map((line) => /^(\d+)\*?\s+(\d+)([BKMG])[+-]?\s+(.+?)\s*$/.exec(line))
+    .filter(Boolean)
+    .map(([, pid, size, unit, name]) => [Number(pid), size * scale[unit], name]);
+}
+
+/** The web view's processes belong to the system, so the only link to the app is that they are new. */
+function macMemory(appPid, before) {
+  const ours = macProcesses().filter(([pid, , name]) => pid === appPid || (/WebKit/.test(name) && !before.has(pid)));
+  return { processes: ours.length, private: Math.round(ours.reduce((sum, [, mb]) => sum + mb, 0)) };
+}
+
 /**
- * Memory of the app and its WebView2 processes, in MB. Windows only for now.
+ * Memory of the app and its WebView2 processes, in MB.
  * WebView2 processes are not children of the app, but their command lines name it.
  * Peaks are added up per process, so the total is an upper bound.
  */
-function memory() {
-  if (process.platform !== 'win32') return null;
+function windowsMemory() {
   const script = `$p = Get-CimInstance Win32_Process -Filter "Name='quillrack-harness.exe' OR (Name='msedgewebview2.exe' AND CommandLine LIKE '%quillrack-harness.exe%')"
     @{ processes = @($p).Count
        peakWorkingSet = [math]::Round(($p | measure PeakWorkingSetSize -Sum).Sum / 1KB)
@@ -49,8 +65,11 @@ function median(reports) {
 const files = source ? { [plain ? source.replace(/\.json$/, '.txt') : source]: join(root, 'bench-data', source) } : {};
 const reports = [];
 for (let run = 0; run < runs; run++) {
-  const { visible, focused, ...report } = await runScenario({ kind, pace, parseAhead: flags.includes('--parse-ahead') }, files, () =>
-    kind === 'open' ? { memoryMb: memory() } : {},
+  const mac = process.platform === 'darwin';
+  const before = new Set(mac && kind === 'open' ? macProcesses().map(([pid]) => pid) : []);
+  const scenario = { kind, pace, parseAhead: flags.includes('--parse-ahead') };
+  const { visible, focused, ...report } = await runScenario(scenario, files, (_dir, pid) =>
+    kind === 'open' ? { memoryMb: mac ? macMemory(pid, before) : windowsMemory() } : {},
   );
   if (!visible || !focused) throw new Error('The window was hidden or lost focus, so the timing is not valid');
   reports.push(report);

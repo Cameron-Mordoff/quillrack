@@ -1,6 +1,6 @@
 # Quillrack: project handoff
 
-Status: Phase 0 in progress. Prepared December 27, 2026.
+Status: Phase 0 finished December 29, 2026. Next: plan Phase 1. Prepared December 27, 2026.
 Place this file at `docs/HANDOFF.md`. `CLAUDE.md` goes in the repo root.
 
 ## 1. What this is
@@ -106,7 +106,7 @@ VS Code already does these well, and they are how small editors become slow ones
 
 **Main trade-off:** Tauri uses WebView2 (Chromium) on Windows and WKWebView (Safari's engine) on macOS. Rendering, clipboard, input methods and shortcuts can differ, so both must be tested throughout. Cameron has a Mac for development and testing. CI also builds on both systems.
 
-Phase 0 tests this choice before we commit to it.
+Phase 0 tested this choice. See `docs/decisions/0001-stack.md`.
 
 **Versions checked December 27, 2026:** Tauri 2.13.1, CodeMirror state 6.7.6, Svelte 5.63.0, Vite 8.4.6, TypeScript 7.1.2 (the project uses 6.x, see `docs/playbook.md`), Vitest 5.1.2. A Tauri 3 alpha exists; do not use it. Commit both lockfiles.
 
@@ -140,7 +140,7 @@ Handle these in the design. They are expensive to add later.
 1. **CodeMirror normalizes line endings.** A document containing `a\r\nb\nc` comes back with `\n` everywhere. It also treats a lone `\r` as a line break. Record the original endings at open. For mixed files, preserve each unedited line's ending, or ask before normalizing. Never change them silently.
 2. **`encoding_rs` decodes UTF-16 but does not encode to it.** Write UTF-16 output ourselves, with tests.
 3. **Encoding detection is a guess.** Check for a BOM, then strict UTF-8, then use a detector. If decoding was lossy, warn and block a normal save. If a character cannot be written in the target encoding, stop and show where it is.
-4. **Temp-file-and-rename saves have side effects.** They can break symlinks and drop permissions, ACLs, extended attributes or alternate data streams. Preserve these, or fall back to an in-place write with a backup. On Windows, always give `ReplaceFileW` a backup name: without one, a failure can remove the original. Apple does not document whether its replacement API keeps ACLs and extended attributes, so test it. Replacing a file also breaks its hard links, and a temp file beside a restricted file briefly has the folder's permissions, not the file's. Phase 1 must handle both. Test network shares and cloud-synced folders.
+4. **Temp-file-and-rename saves have side effects.** They can break symlinks and drop permissions, ACLs, extended attributes or alternate data streams. Preserve these, or fall back to an in-place write with a backup. On Windows, always give `ReplaceFileW` a backup name: without one, a failure can remove the original. Apple's replacement API keeps permissions, ACLs and extended attributes (tested on macOS 26 and 27), but refuses a file whose ACL denies deletion. Replacing a file also breaks its hard links, and a temp file beside a restricted file briefly has the folder's permissions, not the file's. Phase 1 must handle both. Test network shares and cloud-synced folders.
 5. **Files change while open.** Check the file again immediately before saving, not only through the watcher.
 6. **Recovery data is sensitive.** Unsaved tabs may hold passwords or tokens. Store them in the per-user app data folder with user-only permissions, delete them when a tab is discarded, and offer a setting to turn recovery off. Document that they are not encrypted.
 7. **Large files.** Highlighting is the slow part, not the file size. The first limit comes from `docs/measurements/phase-0.md`; the others still need measuring:
@@ -173,7 +173,7 @@ Content scoring reads only the first 64 KB. It runs on paste into an empty tab a
 
 ## 7. Performance targets
 
-Measure on release builds and record the hardware. These are goals, not results.
+Measure on release builds and record the hardware. These are goals. The results are in `docs/measurements/phase-0.md`.
 
 | Measure | Target |
 |---|---|
@@ -212,8 +212,8 @@ Rules checked December 27, 2026. Recheck them before Phase 5.
 - **Safe saves:** permission to one file does not include its folder, so a temp file beside it can fail. Use Apple's file-replacement API on macOS.
 - **Folder search:** only works in folders the user has picked.
 - **Command line:** a path passed as an argument grants no access. Open files through the system (`open -a`) in store builds.
-- **Network entitlement:** a sandboxed web view reportedly stays blank without `com.apple.security.network.client`, even for local content. The "no network" promise then rests on the content security policy and on having no network code. Phase 0 tests this.
-- **Bookmarks:** Tauri 2 has no support for security-scoped bookmarks, so we write that part.
+- **Network entitlement:** the sandboxed window stays blank without `com.apple.security.network.client`, even for local content. So the "no network" promise rests on the content security policy and on having no network code.
+- **Bookmarks:** Tauri 2 has no support for security-scoped bookmarks, so `FileAccess` has its own. They survive restarts and replaced files. A file that is locked when the app starts does not reopen, and Phase 1 must tell the user why.
 - Put all of this behind one Rust interface, `FileAccess`, with sandboxed and unrestricted versions.
 
 ### Builds

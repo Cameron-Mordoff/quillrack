@@ -25,6 +25,11 @@ Keep this list correct as scripts are added.
 - `npm test` - frontend tests
 - `cargo test --manifest-path src-tauri/Cargo.toml` - Rust tests
 - `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` - Rust lint
+- `npm run licenses` - npm license check
+- `npm run build:harness` - release build with the test harness, needed by the next two
+- `npm run e2e` - open, edit and save every fixture in the real app
+- `npm run bench:all` - all benchmarks; `npm run bench` runs one
+- `npm run build:sandbox`, then `npm run mac:sandbox` - macOS sandbox check, on a Mac only
 
 ## Rules that must not be broken
 

@@ -21,6 +21,30 @@ Repeatable steps for building and releasing Quillrack, and later apps.
 
 `rust-toolchain.toml` pins the Rust version. rustup downloads it on first use.
 
+## Set up a Mac
+
+Needs macOS 15 or later. Full Xcode is not needed for local builds.
+
+```bash
+xcode-select --install
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+Install Node 24 LTS or later from nodejs.org, open a new terminal, then run `npm install` in the repo.
+
+## Check the macOS sandbox
+
+Run this after any change to how files are opened, saved or remembered, and on each new macOS version:
+
+```bash
+npm run build:sandbox
+npm run mac:sandbox
+```
+
+The script makes a test file in a new folder in your home folder and asks you to pick it in the open dialog. It then checks that the app can save it, reopen it after a restart without a dialog, and leave it unchanged when a save fails. The app refuses any other file, and the folder is removed at the end.
+
+CI runs the same check with `-- --auto`. An entitlement then grants that one file, because nobody is there to use the dialog. So CI does not prove that a file picked in the dialog works. Only a run on a real Mac does.
+
 ## Which build to use
 
 | Need | Command |
@@ -40,10 +64,12 @@ npm run build:harness
 npm run e2e
 npm run bench -- startup
 npm run bench -- typing json-10mb.json
+npm run bench:all
 ```
 
 - `npm run e2e` opens, edits, undoes and saves every file in `test-fixtures/`, then compares the bytes on disk. For this test only, `HARNESS_PROFILE=debug` with `npm run build:harness -- --debug` is much quicker to build.
 - Run `node scripts/gen-bench-files.mjs` once before the first benchmark. The options are listed in `scripts/bench.mjs`.
+- `npm run bench:all` runs every benchmark in `docs/measurements/` and writes `bench-data/results.txt`.
 - Benchmark one scenario at a time, with nothing else running and the window visible. Hidden windows are not drawn, so the timings would be wrong.
 - Never automate the real open dialog, because a mistake there can edit your own files. The harness build takes file names from a new temp folder instead, and refuses anything outside it.
 - Never ship a build made with the `harness` feature.
@@ -53,4 +79,5 @@ npm run bench -- typing json-10mb.json
 - **Content security policy and CodeMirror.** CodeMirror adds its own style tag at run time, which a strict policy blocks. Tauri puts a nonce on the inline style tag in `index.html`, and `src/lib/editor/setup.ts` passes that nonce to CodeMirror. Do not add `'unsafe-inline'`, and do not remove that tag.
 - **TypeScript 7.** `svelte-check` supports it only experimentally and needs an extra package, so the project uses TypeScript 6.
 - **Git line endings.** `test-fixtures/` is marked `-text`. Without that, Git rewrites the fixtures on Windows.
+- **Saved scripts in the sandbox.** macOS adds a quarantine mark (`0082`) to every file that a sandboxed app saves. A saved shell script still runs from the terminal, so leave out the `files.user-selected.executable` entitlement. It avoids the mark, but a developer [reported an App Store rejection](https://developer.apple.com/forums/thread/115610) for it.
 - **App icons.** `npm run tauri icon` also creates iOS, Android and Microsoft Store images. Keep only the five files listed in `tauri.conf.json`.

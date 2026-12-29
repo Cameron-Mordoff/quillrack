@@ -12,7 +12,12 @@ type Scenario =
    * `parseAhead` finishes parsing the whole file before typing starts.
    */
   | { kind: 'typing'; files: [string]; pace: number; parseAhead: boolean }
-  | { kind: 'roundtrip'; files: string[] };
+  | { kind: 'roundtrip'; files: string[] }
+  /**
+   * Adds `line` at the end and saves. The result holds the message the user would see.
+   * `pause` is how long to wait in ms once the file is open, so the script can change it first.
+   */
+  | { kind: 'append'; files: [string]; line: string; pause: number };
 
 const INSERTS = 200;
 
@@ -27,8 +32,8 @@ async function painted(): Promise<number> {
   return performance.now();
 }
 
-async function until(condition: () => boolean, what: string): Promise<void> {
-  const deadline = performance.now() + 20_000;
+async function until(condition: () => boolean, what: string, seconds = 20): Promise<void> {
+  const deadline = performance.now() + seconds * 1000;
   while (!condition()) {
     if (performance.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
     await task();
@@ -65,11 +70,11 @@ function summary(values: number[]) {
 }
 
 /** Opens the file through the real button, and reads the marks that App.svelte leaves. */
-async function openFile(file: string) {
+async function openFile(file: string, seconds?: number) {
   performance.clearMarks();
   const start = performance.now();
   await click('Open');
-  await until(() => text('.name') === file || text('.message') !== '', 'the file to open');
+  await until(() => text('.name') === file || text('.message') !== '', 'the file to open', seconds);
   if (text('.name') !== file) throw new Error(`Expected ${file}, got: ${text('.name')} ${text('.message')}`);
   const end = await painted();
   await idle();
@@ -85,11 +90,16 @@ async function openFile(file: string) {
   };
 }
 
-async function save(expected = 'Saved'): Promise<number> {
-  const start = performance.now();
+async function clickSave(): Promise<string> {
   await click('Save');
   await until(() => !button('Save').disabled && text('.message') !== '', 'the save to finish');
-  if (text('.message') !== expected) throw new Error(`Expected "${expected}", got "${text('.message')}"`);
+  return text('.message');
+}
+
+async function save(expected = 'Saved'): Promise<number> {
+  const start = performance.now();
+  const message = await clickSave();
+  if (message !== expected) throw new Error(`Expected "${expected}", got "${message}"`);
   return performance.now() - start;
 }
 
@@ -171,6 +181,15 @@ async function run(scenario: Scenario): Promise<object> {
   if (scenario.kind === 'startup') return {};
 
   if (scenario.kind === 'roundtrip') return roundTrip(scenario.files);
+
+  if (scenario.kind === 'append') {
+    await openFile(scenario.files[0], 300); // Someone may have to pick it in the dialog.
+    await task(scenario.pause);
+    const view = editor();
+    const insert = `${scenario.line}\n`;
+    view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });
+    return { message: await clickSave() };
+  }
 
   const open = await openFile(scenario.files[0]);
   const view = editor();
