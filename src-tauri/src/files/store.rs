@@ -26,7 +26,8 @@ const MAX_OPEN_MB: u64 = 256;
 type Hash = [u8; 32];
 
 struct OpenDocument {
-    path: PathBuf,
+    /// `None` until a new file is saved for the first time.
+    path: Option<PathBuf>,
     name: String,
     size: usize,
     /// How the next save writes the file. `None` for binary files.
@@ -55,6 +56,7 @@ pub struct DocumentInfo {
     pub line_ending: Option<LineEnding>,
     pub read_only: Option<String>,
     pub converted: bool,
+    pub is_new: bool,
 }
 
 impl OpenDocument {
@@ -67,8 +69,14 @@ impl OpenDocument {
             bom: self.charset.is_some_and(|charset| charset.bom),
             line_ending: self.line_ending,
             read_only: self.read_only.map(|reason| reason.to_string()),
-            converted: self.charset != self.charset_on_disk,
+            // An empty new file has nothing to lose, whatever its encoding.
+            converted: self.path.is_some() && self.charset != self.charset_on_disk,
+            is_new: self.path.is_none(),
         }
+    }
+
+    fn path(&self) -> Result<&Path, AppError> {
+        self.path.as_deref().ok_or(AppError::Unnamed)
     }
 
     /// The encoding to save in, or an error if the file is open read-only.
@@ -78,12 +86,64 @@ impl OpenDocument {
             _ => Err(AppError::ReadOnly { name: self.name.clone() }),
         }
     }
+
+    /// The bytes to write. The text must already have the line breaks to write.
+    fn encode(&self, text: &[u8]) -> Result<Vec<u8>, AppError> {
+        let charset = self.editable()?;
+        // Until the editor has the text, what it sends belongs to an earlier reading of the file,
+        // and could be written in the wrong encoding.
+        if self.text.is_some() {
+            return Err(AppError::InvalidText);
+        }
+        format::encode(text, charset).map_err(|error| match error {
+            EncodeError::InvalidText => AppError::InvalidText,
+            EncodeError::Unmappable { line, column } => {
+                AppError::Unmappable { name: self.name.clone(), encoding: charset.name(), line, column }
+            }
+        })
+    }
+
+    /// The file on disk now holds these bytes.
+    fn written(&mut self, bytes: &[u8]) {
+        self.on_disk = Sha256::digest(bytes).into();
+        self.size = bytes.len();
+        self.charset_on_disk = self.charset;
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+
+fn not_saved(name: &str, error: ReplaceError) -> AppError {
+    let name = name.to_owned();
+    match error {
+        ReplaceError::Unchanged(source) => AppError::Save { name, source },
+        ReplaceError::Displaced { kept_at, source } => AppError::Displaced { name, kept_at, source },
+    }
 }
 
 #[derive(Default)]
 struct Open {
     last_id: u32,
     documents: HashMap<u32, OpenDocument>,
+}
+
+impl Open {
+    fn get(&self, id: u32) -> Result<&OpenDocument, AppError> {
+        self.documents.get(&id).ok_or(AppError::NotOpen)
+    }
+
+    fn get_mut(&mut self, id: u32) -> Result<&mut OpenDocument, AppError> {
+        self.documents.get_mut(&id).ok_or(AppError::NotOpen)
+    }
+
+    fn insert(&mut self, document: OpenDocument) -> DocumentInfo {
+        self.last_id += 1;
+        let info = document.info(self.last_id);
+        self.documents.insert(self.last_id, document);
+        info
+    }
 }
 
 pub struct Documents {
@@ -101,6 +161,23 @@ impl Documents {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// An empty document without a file.
+    pub fn create(&self) -> DocumentInfo {
+        let charset = Some(Charset::default());
+        self.lock().insert(OpenDocument {
+            path: None,
+            name: "Untitled".into(),
+            size: 0,
+            charset,
+            line_ending: Some(LineEnding::NATIVE),
+            read_only: None,
+            charset_on_disk: charset,
+            on_disk: Sha256::digest([]).into(),
+            text: None,
+            _access: None,
+        })
+    }
+
     pub fn open(&self, path: &Path) -> Result<DocumentInfo, AppError> {
         self.open_with(path, None)
     }
@@ -110,8 +187,7 @@ impl Documents {
     #[cfg_attr(not(feature = "harness"), allow(dead_code))]
     pub fn remember(&self, id: u32) -> Result<Vec<u8>, AppError> {
         let open = self.lock();
-        let document = open.documents.get(&id).ok_or(AppError::NotOpen)?;
-        self.access.remember(&document.path).map_err(|source| AppError::Reopen { source })
+        self.access.remember(open.get(id)?.path()?).map_err(|source| AppError::Reopen { source })
     }
 
     /// Opens a file from an earlier run. Also returns a new token if the old one is out of date.
@@ -125,12 +201,7 @@ impl Documents {
 
     fn open_with(&self, path: &Path, access: Option<Box<dyn Send>>) -> Result<DocumentInfo, AppError> {
         let document = self.read(path, None, access)?;
-        let mut open = self.lock();
-        open.last_id += 1;
-        let id = open.last_id;
-        let info = document.info(id);
-        open.documents.insert(id, document);
-        Ok(info)
+        Ok(self.lock().insert(document))
     }
 
     /// Without a chosen encoding, it is worked out from the contents.
@@ -140,7 +211,7 @@ impl Documents {
         chosen: Option<Charset>,
         access: Option<Box<dyn Send>>,
     ) -> Result<OpenDocument, AppError> {
-        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        let name = name_of(path);
         let failed = |source| AppError::Open { name: name.clone(), source };
 
         let size_mb = self.access.size(path).map_err(failed)?.div_ceil(MB);
@@ -151,7 +222,7 @@ impl Documents {
         let (size, on_disk) = (bytes.len(), Sha256::digest(&bytes).into());
         let Loaded { text, charset, line_ending, read_only } = format::load(bytes, chosen);
         Ok(OpenDocument {
-            path: path.to_path_buf(),
+            path: Some(path.to_path_buf()),
             name,
             size,
             charset,
@@ -168,9 +239,9 @@ impl Documents {
     /// so the frontend must not ask for this while there are any.
     pub fn reopen_as(&self, id: u32, charset: Charset) -> Result<DocumentInfo, AppError> {
         let mut open = self.lock();
-        let document = open.documents.get_mut(&id).ok_or(AppError::NotOpen)?;
+        let document = open.get_mut(id)?;
         // The old document stays as it is if this fails.
-        let mut fresh = self.read(&document.path, Some(charset), None)?;
+        let mut fresh = self.read(document.path()?, Some(charset), None)?;
         fresh._access = document._access.take();
         *document = fresh;
         Ok(document.info(id))
@@ -179,7 +250,7 @@ impl Documents {
     /// Changes how the next save writes the file. Nothing on disk changes until then.
     pub fn convert(&self, id: u32, charset: Charset) -> Result<DocumentInfo, AppError> {
         let mut open = self.lock();
-        let document = open.documents.get_mut(&id).ok_or(AppError::NotOpen)?;
+        let document = open.get_mut(id)?;
         document.editable()?;
         document.charset = Some(charset);
         Ok(document.info(id))
@@ -187,52 +258,69 @@ impl Documents {
 
     pub fn take_text(&self, id: u32) -> Result<String, AppError> {
         let mut open = self.lock();
-        open.documents.get_mut(&id).and_then(|d| d.text.take()).ok_or(AppError::NotOpen)
+        open.get_mut(id)?.text.take().ok_or(AppError::NotOpen)
     }
 
-    /// The text must have the line breaks to write.
     /// Returns false if the file already had these exact bytes, in which case nothing is written.
     pub fn save(&self, id: u32, text: &[u8]) -> Result<bool, AppError> {
         let mut open = self.lock();
-        let document = open.documents.get_mut(&id).ok_or(AppError::NotOpen)?;
-        let name = || document.name.clone();
-
-        let charset = document.editable()?;
-        // Until the editor has the text, what it sends belongs to an earlier reading of the file,
-        // and could be written in the wrong encoding.
-        if document.text.is_some() {
-            return Err(AppError::InvalidText);
-        }
-        let bytes = format::encode(text, charset).map_err(|error| match error {
-            EncodeError::InvalidText => AppError::InvalidText,
-            EncodeError::Unmappable { line, column } => {
-                AppError::Unmappable { name: name(), encoding: charset.name(), line, column }
-            }
-        })?;
+        let document = open.get_mut(id)?;
+        let bytes = document.encode(text)?;
+        let (name, path) = (&document.name, document.path()?);
 
         // Check the file itself right before writing, not only through a watcher.
-        let current = self.access.read(&document.path).map_err(|source| match source.kind() {
-            io::ErrorKind::NotFound => AppError::Missing { name: name() },
-            _ => AppError::Save { name: name(), source },
+        let current = self.access.read(path).map_err(|source| match source.kind() {
+            io::ErrorKind::NotFound => AppError::Missing { name: name.clone() },
+            _ => AppError::Save { name: name.clone(), source },
         })?;
         if Hash::from(Sha256::digest(&current)) != document.on_disk {
-            return Err(AppError::ChangedOnDisk { name: name() });
+            return Err(AppError::ChangedOnDisk { name: name.clone() });
         }
-        if current == bytes {
-            document.charset_on_disk = document.charset;
-            return Ok(false);
+        let is_changed = current != bytes;
+        if is_changed {
+            self.access.replace(path, &bytes).map_err(|error| not_saved(name, error))?;
         }
+        document.written(&bytes);
+        Ok(is_changed)
+    }
 
-        self.access.replace(&document.path, &bytes).map_err(|error| match error {
-            ReplaceError::Unchanged(source) => AppError::Save { name: name(), source },
-            ReplaceError::Displaced { kept_at, source } => {
-                AppError::Displaced { name: name(), kept_at, source }
+    /// The bytes that `save_as` needs. Separate, so a problem shows before the user picks a file.
+    pub fn encode(&self, id: u32, text: &[u8]) -> Result<Vec<u8>, AppError> {
+        self.lock().get(id)?.encode(text)
+    }
+
+    /// The folder and the file name to start the save dialog with.
+    pub fn save_as_suggestion(&self, id: u32) -> Result<(Option<PathBuf>, String), AppError> {
+        let open = self.lock();
+        let document = open.get(id)?;
+        Ok(match &document.path {
+            Some(path) => (path.parent().map(Path::to_path_buf), document.name.clone()),
+            None => (None, format!("{}.txt", document.name)),
+        })
+    }
+
+    /// Writes to a file the user picked, which is then the document's file. An existing file is
+    /// replaced: the system's save dialog has already asked about that.
+    pub fn save_as(&self, id: u32, path: &Path, bytes: &[u8]) -> Result<DocumentInfo, AppError> {
+        let mut open = self.lock();
+        let document = open.get_mut(id)?;
+        let name = name_of(path);
+        match self.access.create(path, bytes) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                self.access.replace(path, bytes).map_err(|error| not_saved(&name, error))?;
             }
-        })?;
-        document.on_disk = Sha256::digest(&bytes).into();
-        document.size = bytes.len();
-        document.charset_on_disk = document.charset;
-        Ok(true)
+            result => result.map_err(|source| AppError::Create { name: name.clone(), source })?,
+        }
+        document.path = Some(path.to_path_buf());
+        document.name = name;
+        document._access = None;
+        document.written(bytes);
+        Ok(document.info(id))
+    }
+
+    /// Where the originals are of files whose save was cut off.
+    pub fn interrupted_saves(&self) -> Vec<PathBuf> {
+        self.access.interrupted_saves()
     }
 
     pub fn close(&self, id: u32) {
@@ -255,10 +343,14 @@ mod tests {
             self.0.fetch_add(1, Ordering::Relaxed);
             Err(io::Error::from(io::ErrorKind::StorageFull).into())
         }
+
+        fn interrupted_saves(&self) -> Vec<PathBuf> {
+            Vec::new()
+        }
     }
 
     fn documents() -> Documents {
-        Documents::new(file_access::platform())
+        Documents::new(file_access::platform(std::env::temp_dir().join("quillrack-test-backups")))
     }
 
     fn file_with(contents: &[u8]) -> (tempfile::TempDir, PathBuf) {
@@ -416,6 +508,82 @@ mod tests {
         assert!(documents.reopen_as(id, Charset::named("UTF-8", false).unwrap()).is_err());
         fs::write(&path, original).unwrap();
         assert!(documents.save(id, "ok\n".as_bytes()).unwrap());
+    }
+
+    #[test]
+    fn a_new_file_gets_its_name_with_save_as_and_is_a_normal_file_after_that() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.md");
+        let documents = documents();
+        let info = documents.create();
+        assert_eq!((info.name.as_str(), info.encoding, info.is_new), ("Untitled", Some("UTF-8"), true));
+        assert!(matches!(documents.save(info.id, b"one\n"), Err(AppError::Unnamed)));
+        assert_eq!(documents.save_as_suggestion(info.id).unwrap(), (None, "Untitled.txt".into()));
+
+        // The encoding can be chosen before there is a file.
+        let info = documents.convert(info.id, Charset::named("UTF-8", true).unwrap()).unwrap();
+        assert!(!info.converted);
+        let bytes = documents.encode(info.id, b"one\n").unwrap();
+        let info = documents.save_as(info.id, &path, &bytes).unwrap();
+        assert_eq!((info.name.as_str(), info.converted, info.is_new), ("notes.md", false, false));
+        assert_eq!(fs::read(&path).unwrap(), b"\xEF\xBB\xBFone\n");
+
+        assert!(!documents.save(info.id, b"one\n").unwrap());
+        assert!(documents.save(info.id, b"two\n").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"\xEF\xBB\xBFtwo\n");
+    }
+
+    #[test]
+    fn save_as_leaves_the_old_file_alone_and_can_replace_another() {
+        let (dir, path) = file_with(b"old\n");
+        let other = dir.path().join("other.txt");
+        fs::write(&other, "something else").unwrap();
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        assert_eq!(
+            documents.save_as_suggestion(id).unwrap(),
+            (Some(dir.path().to_path_buf()), "file.txt".into())
+        );
+        documents.save_as(id, &other, b"new\n").unwrap();
+        assert!(documents.save(id, b"newer\n").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"old\n");
+        assert_eq!(fs::read(&other).unwrap(), b"newer\n");
+    }
+
+    #[test]
+    fn save_as_is_the_way_out_when_the_file_was_changed_or_deleted() {
+        let (_dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        fs::write(&path, "theirs\n").unwrap();
+        assert!(matches!(documents.save(id, b"mine\n"), Err(AppError::ChangedOnDisk { .. })));
+        documents.save_as(id, &path, b"mine\n").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"mine\n");
+
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(documents.save(id, b"two\n"), Err(AppError::Missing { .. })));
+        documents.save_as(id, &path, b"two\n").unwrap();
+        assert!(!documents.save(id, b"two\n").unwrap());
+    }
+
+    #[test]
+    fn a_failed_save_as_changes_nothing() {
+        let (dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        let nowhere = dir.path().join("no-such-folder").join("file.txt");
+        assert!(matches!(documents.save_as(id, &nowhere, b"two\n"), Err(AppError::Create { .. })));
+        assert!(documents.save(id, b"three\n").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"three\n");
+    }
+
+    #[test]
+    fn a_file_that_opened_read_only_cannot_be_saved_under_another_name() {
+        // What the editor shows is not what is in the file, so the copy would be damaged.
+        let (_dir, path) = file_with(b"\x00\x01\x02binary\xFF");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        assert!(matches!(documents.encode(id, b"binary"), Err(AppError::ReadOnly { .. })));
     }
 
     #[test]

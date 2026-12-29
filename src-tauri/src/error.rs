@@ -18,6 +18,12 @@ pub enum AppError {
     #[error("\"{name}\" was not saved. The file on disk is unchanged: {source}")]
     Save { name: String, source: io::Error },
 
+    #[error("\"{name}\" could not be created: {source}")]
+    Create { name: String, source: io::Error },
+
+    #[error("This file has no name yet. Use Save As.")]
+    Unnamed,
+
     #[error(
         "\"{name}\" was not saved, and the original could not be put back in place. \
          The original is safe at {}: {source}",
@@ -27,11 +33,11 @@ pub enum AppError {
 
     #[error(
         "\"{name}\" changed on disk after you opened it, so it was not saved. \
-         Copy your changes, then open the file again."
+         Use Save As to keep your version, or open the file again."
     )]
     ChangedOnDisk { name: String },
 
-    #[error("\"{name}\" was moved or deleted after you opened it, so it was not saved.")]
+    #[error("\"{name}\" was moved or deleted after you opened it, so it was not saved. Use Save As.")]
     Missing { name: String },
 
     #[error(
@@ -60,6 +66,8 @@ impl AppError {
             Self::Reopen { .. } => "reopen",
             Self::TooLarge { .. } => "tooLarge",
             Self::Save { .. } => "save",
+            Self::Create { .. } => "create",
+            Self::Unnamed => "unnamed",
             Self::Displaced { .. } => "displaced",
             Self::ChangedOnDisk { .. } => "changedOnDisk",
             Self::Missing { .. } => "missing",

@@ -2,18 +2,24 @@ fn main() {
     // Listing the commands makes Tauri deny them unless capabilities/main.json allows them.
     #[cfg(not(feature = "harness"))]
     let commands = &[
+        "new_document",
         "open_document",
         "read_document",
         "save_document",
+        "save_document_as",
+        "interrupted_saves",
         "reopen_document_as",
         "convert_document",
         "close_document",
     ];
     #[cfg(feature = "harness")]
     let commands = &[
+        "new_document",
         "open_document",
         "read_document",
         "save_document",
+        "save_document_as",
+        "interrupted_saves",
         "reopen_document_as",
         "convert_document",
         "close_document",

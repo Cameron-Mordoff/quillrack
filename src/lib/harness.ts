@@ -15,13 +15,16 @@ type Scenario =
    */
   | { kind: 'typing'; files: [string]; pace: number; parseAhead: boolean }
   | { kind: 'roundtrip'; files: string[] }
+  /** `saveAs` holds what to answer in each save dialog, in order. An empty answer cancels. */
+  | { kind: 'saveAs'; files: [string]; saveAs: string[] }
   /** Asks someone to press shortcuts. */
   | { kind: 'shortcuts' }
   /**
    * Adds `line` at the end and saves. The result holds the message the user would see.
    * `pause` is how long to wait in ms once the file is open, so the script can change it first.
+   * `copy` uses Save As.
    */
-  | { kind: 'append'; files: [string]; line: string; pause: number };
+  | { kind: 'append'; files: [string]; line: string; pause: number; copy?: boolean };
 
 const INSERTS = 200;
 
@@ -94,9 +97,10 @@ async function openFile(file: string, seconds?: number) {
   };
 }
 
-async function clickSave(): Promise<string> {
-  await click('Save');
-  await until(() => !button('Save').disabled && text('.message') !== '', 'the save to finish');
+/** `seconds` is for when someone has to answer the save dialog. */
+async function clickSave(label: 'Save' | 'Save As' = 'Save', seconds?: number): Promise<string> {
+  await click(label);
+  await until(() => !button(label).disabled && text('.message') !== '', 'the save to finish', seconds);
   return text('.message');
 }
 
@@ -249,10 +253,54 @@ async function roundTrip(files: string[]) {
   return { editable };
 }
 
+/** New files, Save As, a cancelled dialog and replacing an existing file. Returns what the user sees. */
+async function saveAs(files: [string], answers: string[]) {
+  const [created, , copied, replaced] = answers;
+  const view = editor();
+  const type = (insert: string) =>
+    view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });
+  const expectName = (name: string | undefined) => {
+    if (text('.name') !== name) throw new Error(`Expected ${name}, got ${text('.name')}`);
+  };
+
+  expectName('Untitled');
+  type('hello\n');
+  await save(); // Has no name yet, so this must ask for one.
+  expectName(created);
+  type('again\n');
+  await save();
+
+  await click('New');
+  await idle();
+  expectName('Untitled');
+  if (view.state.doc.length) throw new Error('The new file is not empty');
+  type('kept');
+  await click('Save'); // Cancelled.
+  await idle();
+  expectName('Untitled (edited)');
+  if (text('.message')) throw new Error(`Cancelling says: ${text('.message')}`);
+  undo(view);
+
+  await openFile(files[0]);
+  type('copy\n');
+  if ((await clickSave('Save As')) !== 'Saved') throw new Error(text('.message'));
+  expectName(copied);
+  type('more\n');
+  await save();
+  if ((await clickSave('Save As')) !== 'Saved') throw new Error(text('.message'));
+  expectName(replaced);
+  await save('No changes to save');
+}
+
 async function run(scenario: Scenario): Promise<object> {
   if (scenario.kind === 'startup') return {};
 
   if (scenario.kind === 'roundtrip') return roundTrip(scenario.files);
+
+  if (scenario.kind === 'saveAs') {
+    await saveAs(scenario.files, scenario.saveAs);
+    return {};
+  }
 
   if (scenario.kind === 'shortcuts') return testShortcuts(editor());
 
@@ -262,7 +310,8 @@ async function run(scenario: Scenario): Promise<object> {
     const view = editor();
     const insert = `${scenario.line}\n`;
     view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });
-    return { message: await clickSave() };
+    const message = scenario.copy ? await clickSave('Save As', 300) : await clickSave();
+    return { message, name: text('.name') };
   }
 
   const open = await openFile(scenario.files[0]);

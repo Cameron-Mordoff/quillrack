@@ -17,7 +17,7 @@ pub enum LineEnding {
 
 impl LineEnding {
     /// Used when a file has no line breaks to copy.
-    const NATIVE: Self = if cfg!(windows) { Self::Crlf } else { Self::Lf };
+    pub const NATIVE: Self = if cfg!(windows) { Self::Crlf } else { Self::Lf };
 
     fn of(text: &str) -> Self {
         let mut found = None;
