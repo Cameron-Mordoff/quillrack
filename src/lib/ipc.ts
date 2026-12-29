@@ -6,6 +6,8 @@ import type { LineEnding } from './editor/line-endings';
 export interface DocumentInfo {
   id: number;
   name: string;
+  /** Only to show it. Null for new files. */
+  folder: string | null;
   size: number;
   /** Null for binary files. */
   encoding: string | null;
@@ -21,10 +23,20 @@ export interface DocumentInfo {
 }
 
 /** An empty document. There is no text to read for it. */
-export const newDocument = () => invoke<DocumentInfo>('new_document');
+export const newDocument = (name: string) => invoke<DocumentInfo>('new_document', { name });
 
-/** Shows the system open dialog. Resolves to null if the user cancels. */
-export const openDocument = () => invoke<DocumentInfo | null>('open_document');
+export interface Opened {
+  /** A file that was open already comes back with the ID it had, and has no text to read. */
+  documents: DocumentInfo[];
+  /** Errors for `errorMessage`. */
+  failed: unknown[];
+}
+
+/** Shows the system open dialog. Both lists are empty if the user cancels. */
+export const openDocuments = () => invoke<Opened>('open_documents');
+
+/** Opens the file that was closed last. Resolves to null if there is none. */
+export const reopenClosedDocument = () => invoke<DocumentInfo | null>('reopen_closed_document');
 
 /** The text as UTF-8. Works once after each open or reopen, because Rust hands it over. */
 export const readDocument = (id: number) => invoke<ArrayBuffer>('read_document', { id });
@@ -49,6 +61,20 @@ export const convertDocument = (id: number, encoding: string, bom: boolean) =>
   invoke<DocumentInfo>('convert_document', { id, encoding, bom });
 
 export const closeDocument = (id: number) => invoke<void>('close_document', { id });
+
+/** Asks what to do with the unsaved changes in a document. */
+export const askToSave = (id: number) => invoke<'save' | 'discard' | 'cancel'>('ask_to_save', { id });
+
+/** Whether Rust has to let the page ask before the window closes or the app quits. */
+export const setUnsaved = (unsaved: boolean) => invoke<void>('set_unsaved', { unsaved });
+
+export const setTitle = (title: string) => invoke<void>('set_title', { title });
+
+/** Only for macOS, where the app stays open. Does not ask about unsaved changes. */
+export const closeWindow = () => invoke<void>('close_window');
+
+/** Does not ask about unsaved changes. */
+export const quit = () => invoke<void>('quit');
 
 /** Shows the native menu. `ran` gets the ID of each command that is picked in it. */
 export const setMenu = (menu: MenuEntry[], ran: (id: string) => void) =>

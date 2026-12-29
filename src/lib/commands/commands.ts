@@ -4,12 +4,29 @@ import { CONVERT_TO, REOPEN_WITH } from '../encodings';
 import { LINE_ENDINGS, type Workspace } from '../state/workspace.svelte';
 
 /** Everything Quillrack can do, apart from moving the cursor and typing. */
-export function createCommands(workspace: Workspace): Command[] {
+export function createCommands(workspace: Workspace, mac: boolean): Command[] {
   return [
     { id: 'file.new', title: 'New', key: 'Mod-n', run: () => void workspace.create() },
     { id: 'file.open', title: 'Open…', key: 'Mod-o', run: () => void workspace.open() },
     { id: 'file.save', title: 'Save', key: 'Mod-s', run: () => void workspace.save() },
+    { id: 'file.reopen', title: 'Reopen Closed File', key: 'Mod-Shift-t', run: () => void workspace.reopenClosed() },
     { id: 'file.saveAs', title: 'Save As…', key: 'Mod-Shift-s', run: () => void workspace.saveAs() },
+
+    { id: 'tab.close', title: 'Close Tab', key: 'Mod-w', run: () => void workspace.closeTab() },
+    // Ctrl on a Mac too, as in Safari and Finder.
+    { id: 'tab.next', title: 'Next Tab', key: 'Ctrl-Tab', run: () => workspace.cycle(1) },
+    { id: 'tab.previous', title: 'Previous Tab', key: 'Ctrl-Shift-Tab', run: () => workspace.cycle(-1) },
+    // None on a Mac: MacBooks have no Page Up key, and Cmd+Shift with Fn+Up did nothing when we tried it.
+    { id: 'tab.moveRight', title: 'Move Tab Right', key: 'Mod-Shift-PageDown', mac: '', run: () => workspace.moveActive(1) },
+    { id: 'tab.moveLeft', title: 'Move Tab Left', key: 'Mod-Shift-PageUp', mac: '', run: () => workspace.moveActive(-1) },
+
+    // Both ask about unsaved changes. The native menu items would not.
+    ...(mac
+      ? [
+          { id: 'window.close', title: 'Close Window', key: 'Mod-Shift-w', run: () => void workspace.closeWindow() },
+          { id: 'app.quit', title: 'Quit Quillrack', key: 'Mod-q', run: () => void workspace.quit() },
+        ]
+      : [{ id: 'app.quit', title: 'Exit', label: 'E&xit', run: () => void workspace.quit() }]),
 
     { id: 'edit.undo', title: 'Undo', key: 'Mod-z', run: () => workspace.edit(undo) },
     { id: 'edit.redo', title: 'Redo', key: 'Mod-y', mac: 'Mod-Shift-z', run: () => workspace.edit(redo) },
@@ -47,12 +64,13 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
   const file = submenu('&File', [
     command('file.new'),
     command('file.open'),
+    command('file.reopen'),
     separator,
     command('file.save'),
     command('file.saveAs'),
     separator,
-    // Not `quit` on Windows, because that would skip any question about unsaved changes.
-    mac ? native('closeWindow') : { kind: 'native', item: 'closeWindow', title: 'E&xit' },
+    command('tab.close'),
+    ...(mac ? [command('window.close')] : [separator, command('app.quit')]),
   ]);
   const edit = submenu('&Edit', [
     command('edit.undo'),
@@ -71,7 +89,14 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     separator,
     group('Convert Line Endings', 'lineEnding'),
   ]);
-  if (!mac) return [file, edit, format, submenu('&Help', [native('about')])];
+  const tabs = [
+    command('tab.next'),
+    command('tab.previous'),
+    separator,
+    command('tab.moveRight'),
+    command('tab.moveLeft'),
+  ];
+  if (!mac) return [file, edit, format, submenu('&View', tabs), submenu('&Help', [native('about')])];
 
   const app = submenu('Quillrack', [
     native('about'),
@@ -82,9 +107,9 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     native('hideOthers'),
     native('showAll'),
     separator,
-    native('quit'),
+    command('app.quit'),
   ]);
   const view = submenu('View', [native('fullscreen')]);
-  const items = [native('minimize'), native('zoom'), separator, native('bringAllToFront')];
+  const items = [native('minimize'), native('zoom'), separator, ...tabs, separator, native('bringAllToFront')];
   return [app, file, edit, format, view, { kind: 'submenu', title: 'Window', items, role: 'window' }];
 }

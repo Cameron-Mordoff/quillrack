@@ -60,6 +60,13 @@ pub trait FileAccess: Send + Sync {
         fs::read(path)
     }
 
+    /// The path without symlinks and other detours, to tell if two paths lead to the same file.
+    /// Works for a file that does not exist if its folder does.
+    fn real_path(&self, path: &Path) -> PathBuf {
+        let in_real_folder = || Some(fs::canonicalize(path.parent()?).ok()?.join(path.file_name()?));
+        fs::canonicalize(path).ok().or_else(in_real_folder).unwrap_or_else(|| path.to_path_buf())
+    }
+
     /// Writes a file that does not exist yet. Fails with `AlreadyExists` if it does.
     fn create(&self, path: &Path, contents: &[u8]) -> io::Result<()> {
         let mut file = fs::File::create_new(path)?;

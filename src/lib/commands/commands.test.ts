@@ -11,7 +11,7 @@ describe.each([
   ['macOS', true],
 ])('the menu on %s', (_name, mac) => {
   // Nothing is run here, so the commands need no real workspace.
-  const commands = new CommandRegistry(createCommands({} as Workspace), mac);
+  const commands = new CommandRegistry(createCommands({} as Workspace, mac), mac);
   const menu = flatten(createMenu(commands, mac));
 
   it('has every command exactly once', () => {
@@ -19,11 +19,9 @@ describe.each([
     expect(inMenu.toSorted()).toEqual(commands.all().map(({ id }) => id).toSorted());
   });
 
-  it('has a way to leave, and clipboard items, which macOS needs for the shortcuts to work', () => {
+  it('has the clipboard items, which macOS needs for the shortcuts to work', () => {
     const native = menu.flatMap((entry) => (entry.kind === 'native' ? entry.item : []));
-    expect(native).toEqual(expect.arrayContaining(['closeWindow', 'cut', 'copy', 'paste', 'about']));
+    expect(native).toEqual(expect.arrayContaining(['cut', 'copy', 'paste', 'about']));
     expect(new Set(native).size).toBe(native.length);
-    // On Windows it would end the app without asking about unsaved changes.
-    expect(native.includes('quit')).toBe(mac);
   });
 });

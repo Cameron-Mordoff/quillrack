@@ -1,4 +1,4 @@
-//! The open documents. The frontend knows them only by ID and never sees a path.
+//! The open documents. The frontend refers to them only by ID, and gets paths only to show them.
 
 use std::{
     collections::HashMap,
@@ -22,12 +22,16 @@ use crate::{
 const MB: u64 = 1024 * 1024;
 /// The whole file is held in memory. The chunked viewer for larger files comes later.
 const MAX_OPEN_MB: u64 = 256;
+/// How many closed files can be opened again, last one first.
+const MAX_CLOSED: usize = 20;
 
 type Hash = [u8; 32];
 
 struct OpenDocument {
     /// `None` until a new file is saved for the first time.
     path: Option<PathBuf>,
+    /// The same without symlinks. Worked out only once, because a network share can be slow or gone.
+    real_path: Option<PathBuf>,
     name: String,
     size: usize,
     /// How the next save writes the file. `None` for binary files.
@@ -42,7 +46,13 @@ struct OpenDocument {
     /// UTF-8 without a BOM. Held only until the editor collects it.
     text: Option<String>,
     /// Keeps a reopened file accessible in the macOS sandbox until the document is closed.
-    _access: Option<Box<dyn Send>>,
+    access: Option<Box<dyn Send>>,
+}
+
+struct ClosedDocument {
+    path: PathBuf,
+    real_path: Option<PathBuf>,
+    access: Option<Box<dyn Send>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -50,6 +60,8 @@ struct OpenDocument {
 pub struct DocumentInfo {
     pub id: u32,
     pub name: String,
+    /// Only to show it. `None` for new files.
+    pub folder: Option<String>,
     pub size: usize,
     pub encoding: Option<&'static str>,
     pub bom: bool,
@@ -64,6 +76,7 @@ impl OpenDocument {
         DocumentInfo {
             id,
             name: self.name.clone(),
+            folder: self.path.as_ref().and_then(|path| Some(path.parent()?.display().to_string())),
             size: self.size,
             encoding: self.charset.map(Charset::name),
             bom: self.charset.is_some_and(|charset| charset.bom),
@@ -127,6 +140,7 @@ fn not_saved(name: &str, error: ReplaceError) -> AppError {
 struct Open {
     last_id: u32,
     documents: HashMap<u32, OpenDocument>,
+    closed: Vec<ClosedDocument>,
 }
 
 impl Open {
@@ -136,6 +150,12 @@ impl Open {
 
     fn get_mut(&mut self, id: u32) -> Result<&mut OpenDocument, AppError> {
         self.documents.get_mut(&id).ok_or(AppError::NotOpen)
+    }
+
+    fn find(&self, real_path: &Path) -> Option<DocumentInfo> {
+        let mut documents = self.documents.iter();
+        let (id, document) = documents.find(|(_, it)| it.real_path.as_deref() == Some(real_path))?;
+        Some(document.info(*id))
     }
 
     fn insert(&mut self, document: OpenDocument) -> DocumentInfo {
@@ -162,11 +182,12 @@ impl Documents {
     }
 
     /// An empty document without a file.
-    pub fn create(&self) -> DocumentInfo {
+    pub fn create(&self, name: String) -> DocumentInfo {
         let charset = Some(Charset::default());
         self.lock().insert(OpenDocument {
             path: None,
-            name: "Untitled".into(),
+            real_path: None,
+            name,
             size: 0,
             charset,
             line_ending: Some(LineEnding::NATIVE),
@@ -174,10 +195,11 @@ impl Documents {
             charset_on_disk: charset,
             on_disk: Sha256::digest([]).into(),
             text: None,
-            _access: None,
+            access: None,
         })
     }
 
+    /// If the file is already open, this returns that document, and there is no text to collect.
     pub fn open(&self, path: &Path) -> Result<DocumentInfo, AppError> {
         self.open_with(path, None)
     }
@@ -200,8 +222,25 @@ impl Documents {
     }
 
     fn open_with(&self, path: &Path, access: Option<Box<dyn Send>>) -> Result<DocumentInfo, AppError> {
+        // Before reading, so that opening a file twice costs nothing.
+        if let Some(info) = self.lock().find(&self.access.real_path(path)) {
+            return Ok(info);
+        }
         let document = self.read(path, None, access)?;
         Ok(self.lock().insert(document))
+    }
+
+    /// Opens the file that was closed last and is not open again. Returns nothing if there is none.
+    pub fn reopen_closed(&self) -> Result<Option<DocumentInfo>, AppError> {
+        loop {
+            let mut open = self.lock();
+            let Some(closed) = open.closed.pop() else { return Ok(None) };
+            if closed.real_path.as_deref().is_some_and(|path| open.find(path).is_some()) {
+                continue;
+            }
+            drop(open);
+            return self.open_with(&closed.path, closed.access).map(Some);
+        }
     }
 
     /// Without a chosen encoding, it is worked out from the contents.
@@ -223,6 +262,7 @@ impl Documents {
         let Loaded { text, charset, line_ending, read_only } = format::load(bytes, chosen);
         Ok(OpenDocument {
             path: Some(path.to_path_buf()),
+            real_path: Some(self.access.real_path(path)),
             name,
             size,
             charset,
@@ -231,7 +271,7 @@ impl Documents {
             charset_on_disk: charset,
             on_disk,
             text: Some(text),
-            _access: access,
+            access,
         })
     }
 
@@ -242,7 +282,7 @@ impl Documents {
         let document = open.get_mut(id)?;
         // The old document stays as it is if this fails.
         let mut fresh = self.read(document.path()?, Some(charset), None)?;
-        fresh._access = document._access.take();
+        fresh.access = document.access.take();
         *document = fresh;
         Ok(document.info(id))
     }
@@ -303,8 +343,13 @@ impl Documents {
     /// replaced: the system's save dialog has already asked about that.
     pub fn save_as(&self, id: u32, path: &Path, bytes: &[u8]) -> Result<DocumentInfo, AppError> {
         let mut open = self.lock();
-        let document = open.get_mut(id)?;
         let name = name_of(path);
+        let real_path = self.access.real_path(path);
+        // Two tabs with one file would overwrite each other's changes.
+        if open.find(&real_path).is_some_and(|other| other.id != id) {
+            return Err(AppError::OpenElsewhere { name });
+        }
+        let document = open.get_mut(id)?;
         match self.access.create(path, bytes) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 self.access.replace(path, bytes).map_err(|error| not_saved(&name, error))?;
@@ -312,8 +357,9 @@ impl Documents {
             result => result.map_err(|source| AppError::Create { name: name.clone(), source })?,
         }
         document.path = Some(path.to_path_buf());
+        document.real_path = Some(self.access.real_path(path));
         document.name = name;
-        document._access = None;
+        document.access = None;
         document.written(bytes);
         Ok(document.info(id))
     }
@@ -323,8 +369,19 @@ impl Documents {
         self.access.interrupted_saves()
     }
 
+    pub fn name(&self, id: u32) -> Result<String, AppError> {
+        Ok(self.lock().get(id)?.name.clone())
+    }
+
     pub fn close(&self, id: u32) {
-        self.lock().documents.remove(&id);
+        let mut open = self.lock();
+        let Some(document) = open.documents.remove(&id) else { return };
+        let Some(path) = document.path else { return };
+        if open.closed.len() == MAX_CLOSED {
+            open.closed.remove(0);
+        }
+        // Access goes along, or the macOS sandbox would refuse to open the file again.
+        open.closed.push(ClosedDocument { path, real_path: document.real_path, access: document.access });
     }
 }
 
@@ -446,6 +503,7 @@ mod tests {
         let documents = documents();
         let id = documents.open(&path).unwrap().id;
         let token = documents.remember(id).unwrap();
+        documents.close(id);
         fs::remove_file(&path).unwrap();
         assert!(documents.reopen(&token).is_err());
         assert!(!path.exists());
@@ -515,7 +573,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("notes.md");
         let documents = documents();
-        let info = documents.create();
+        let info = documents.create("Untitled".into());
         assert_eq!((info.name.as_str(), info.encoding, info.is_new), ("Untitled", Some("UTF-8"), true));
         assert!(matches!(documents.save(info.id, b"one\n"), Err(AppError::Unnamed)));
         assert_eq!(documents.save_as_suggestion(info.id).unwrap(), (None, "Untitled.txt".into()));
@@ -584,6 +642,63 @@ mod tests {
         let documents = documents();
         let id = open_in_editor(&documents, &path);
         assert!(matches!(documents.encode(id, b"binary"), Err(AppError::ReadOnly { .. })));
+    }
+
+    #[test]
+    fn a_file_that_is_already_open_is_not_opened_twice() {
+        let (dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        let detour = dir.path().join("..").join(dir.path().file_name().unwrap()).join("file.txt");
+        assert_eq!(documents.open(&detour).unwrap().id, id);
+        // Still after a save, which puts another file in its place.
+        documents.save(id, b"two\n").unwrap();
+        assert_eq!(documents.open(&path).unwrap().id, id);
+        #[cfg(windows)]
+        assert_eq!(documents.open(&dir.path().join("FILE.TXT")).unwrap().id, id);
+
+        documents.close(id);
+        assert_ne!(documents.open(&path).unwrap().id, id);
+    }
+
+    #[test]
+    fn save_as_refuses_a_file_that_another_tab_has_open() {
+        let (dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let first = open_in_editor(&documents, &path);
+        let new = documents.create("Untitled".into()).id;
+        assert!(matches!(documents.save_as(new, &path, b"new\n"), Err(AppError::OpenElsewhere { .. })));
+        assert_eq!(fs::read(&path).unwrap(), b"one\n");
+
+        // Also under the name it got with Save As, and if that file was deleted meanwhile.
+        let copy = dir.path().join("copy.txt");
+        documents.save_as(first, &copy, b"one\n").unwrap();
+        fs::remove_file(&copy).unwrap();
+        assert!(matches!(documents.save_as(new, &copy, b"new\n"), Err(AppError::OpenElsewhere { .. })));
+        // Its old file is free again.
+        documents.save_as(new, &path, b"new\n").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new\n");
+    }
+
+    #[test]
+    fn closed_files_reopen_last_one_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["a", "b", "c"].map(|name| dir.path().join(name));
+        let documents = documents();
+        let ids = paths.each_ref().map(|path| {
+            fs::write(path, "text").unwrap();
+            documents.open(path).unwrap().id
+        });
+        ids.into_iter().for_each(|id| documents.close(id));
+        documents.close(documents.create("Untitled".into()).id);
+        documents.open(&paths[1]).unwrap();
+
+        let reopened = || documents.reopen_closed().map(|info| info.map(|info| info.name));
+        assert_eq!(reopened().unwrap().as_deref(), Some("c"));
+        // "b" is open again already.
+        fs::remove_file(&paths[0]).unwrap();
+        assert!(matches!(reopened(), Err(AppError::Open { .. })));
+        assert_eq!(reopened().unwrap(), None);
     }
 
     #[test]

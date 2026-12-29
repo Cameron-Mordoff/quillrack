@@ -68,10 +68,10 @@ npm run bench:all
 npm run shortcuts
 ```
 
-- `npm run e2e` opens, edits, undoes and saves every file in `test-fixtures/`, then compares the bytes on disk. For this test only, `HARNESS_PROFILE=debug` with `npm run build:harness -- --debug` is much quicker to build.
+- `npm run e2e` opens, edits, undoes and saves every file in `test-fixtures/`, then compares the bytes on disk. It also goes through tabs, the questions about unsaved changes, and closing. For this test only, `HARNESS_PROFILE=debug` with `npm run build:harness -- --debug` is much quicker to build.
 - Run `node scripts/gen-bench-files.mjs` once before the first benchmark. The options are listed in `scripts/bench.mjs`.
 - `npm run bench:all` runs every benchmark in `docs/measurements/` and writes `bench-data/results.txt`.
-- `npm run shortcuts` asks you to press each shortcut and use the menu, and checks that every command runs exactly once. It replaces what is on the clipboard.
+- `npm run shortcuts` asks you to press each shortcut and use the menu, and checks that every command runs exactly once. It replaces what is on the clipboard. `npm run shortcuts -- tab app` asks only for commands whose ID starts with those words.
 - Benchmark one scenario at a time, with nothing else running and the window visible. Hidden windows are not drawn, so the timings would be wrong.
 - Never automate the real open dialog, because a mistake there can edit your own files. The harness build takes file names from a new temp folder instead, and refuses anything outside it.
 - Never ship a build made with the `harness` feature.

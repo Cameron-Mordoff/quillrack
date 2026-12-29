@@ -39,6 +39,8 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 - **Line endings stay as they are.** LF, CRLF and CR all work, and in a file that mixes them every line keeps its own. Converting them is your choice, and you can undo it.
 - **Read-only when unsure.** A file it can't save safely, such as a binary file or one with invalid characters, opens read-only and says why.
 - **Native menus and shortcuts.** Every command is in the menu bar of your system. The status bar shows the cursor position, encoding and line endings, and lets you change the last two.
+- **Tabs.** Open several files at once, drag tabs into order and reopen one you closed. Each tab keeps its own undo history and scroll position.
+- **Asks before closing.** Closing a tab, the window or the app asks about every unsaved change. A crash can still lose unsaved text, until recovery arrives in Phase 2.
 - **Large files.** Tested with files up to 100 MB.
 
 ### Planned for 1.0
@@ -104,7 +106,7 @@ flowchart LR
     Access --> Mac["macOS App Sandbox"]
 ```
 
-The interface runs in the system's own web view through [Tauri](https://tauri.app), which keeps the installer small. It never touches the disk itself. Rust does all reading and saving, and the interface knows each open file only by a number.
+The interface runs in the system's own web view through [Tauri](https://tauri.app), which keeps the installer small. It never touches the disk itself. Rust does all reading and saving, and the interface refers to each open file only by a number.
 
 | Folder | Contents |
 |---|---|

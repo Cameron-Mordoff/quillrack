@@ -1,5 +1,6 @@
 // Opens, edits, undoes and saves every fixture in the real app, then compares the bytes on disk.
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { root, runScenario } from './harness.mjs';
 
@@ -25,6 +26,32 @@ const copies = await runScenario({ kind: 'saveAs', saveAs: answers }, { 'lf.txt'
   texts: Object.fromEntries(['new.txt', 'lf.txt', 'copy.txt', 'crlf.txt'].map((name) => [name, readFileSync(join(dir, name), 'latin1')])),
 }));
 
+// Tabs, the questions about unsaved changes, and closing. src/lib/harness.ts goes through these in order.
+const scratch = mkdtempSync(join(tmpdir(), 'quillrack-e2e-'));
+const short = 'short\n';
+writeFileSync(join(scratch, 'a.txt'), short);
+writeFileSync(join(scratch, 'long.txt'), Array.from({ length: 1000 }, (_, line) => `line ${line}\n`).join(''));
+const tabs = await runScenario(
+  {
+    kind: 'tabs',
+    pick: ['a.txt|long.txt', 'a.txt'],
+    saveAs: ['', 'a.txt'],
+    answers: [
+      ...['cancel', 'save', 'save', 'discard', 'discard'], // The new file.
+      'save', // long.txt
+      ...['discard', 'cancel'], // The close button.
+      ...(process.platform === 'darwin' ? ['cancel', 'discard', 'save'] : []),
+      ...['discard', 'save'], // Quitting.
+    ],
+  },
+  { 'a.txt': join(scratch, 'a.txt'), 'long.txt': join(scratch, 'long.txt') },
+  async (dir, _pid, ended) => ({
+    exitCode: await ended(),
+    names: readdirSync(dir).filter((name) => name.endsWith('.txt')).sort().join(),
+    texts: ['a.txt', 'long.txt'].map((name) => readFileSync(join(dir, name), 'utf8')),
+  }),
+).finally(() => rmSync(scratch, { recursive: true }));
+
 const total = Object.keys(files).length;
 console.log(`${total} fixtures: ${report.editable.length} edited and restored, the rest opened read-only`);
 if (report.changed.length || report.extra.length) {
@@ -47,6 +74,11 @@ if (JSON.stringify(copies.texts) !== JSON.stringify(wanted) || copies.names.leng
   console.error('FAILED: new files and Save As', { got: copies, wanted });
   process.exit(1);
 }
+if (tabs.exitCode !== 0 || tabs.names !== 'a.txt,long.txt' || !tabs.long || tabs.texts.join('|') !== `${short}|${tabs.long}`) {
+  console.error('FAILED: tabs and closing', { ...tabs, texts: tabs.texts.map((text) => text.slice(-60)), long: tabs.long.slice(-60) });
+  process.exit(1);
+}
 console.log('Every file has its original bytes, and nothing was left behind.');
 console.log('Editing a mixed file kept the endings of the other lines.');
 console.log('New files and Save As wrote the right files, and left the original alone.');
+console.log('Tabs kept their own text, and closing asked about every unsaved change.');

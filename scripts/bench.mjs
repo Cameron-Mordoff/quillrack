@@ -1,8 +1,9 @@
 // Measures the harness build. Run one scenario at a time, with the PC idle and the window visible.
 //   npm run bench -- startup [runs]
-//   npm run bench -- open   <file in bench-data> [runs] [--plain]
+//   npm run bench -- open   <file in bench-data> [runs] [--plain] [--tabs=<n>]
 //   npm run bench -- typing <file in bench-data> [--plain] [--pace=<ms>] [--parse-ahead]
 // --plain renames the file to .txt, which turns highlighting off.
+// --tabs opens the file that many times, each in its own tab, and measures the last one.
 // --pace waits after each character. 33 is a held-down key; the default is one per frame.
 // --parse-ahead finishes parsing the file before typing starts.
 import { execFileSync } from 'node:child_process';
@@ -14,6 +15,7 @@ const flags = process.argv.slice(2).filter((arg) => arg.startsWith('--'));
 const [kind, ...rest] = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
 const plain = flags.includes('--plain');
 const pace = Number(flags.find((flag) => flag.startsWith('--pace='))?.slice(7) ?? 0);
+const tabs = Number(flags.find((flag) => flag.startsWith('--tabs='))?.slice(7) ?? 1);
 const source = kind === 'startup' ? null : rest.shift();
 const runs = Number(rest[0] ?? { startup: 10, open: 3, typing: 1 }[kind]);
 if (!['startup', 'open', 'typing'].includes(kind) || (kind !== 'startup' && !source)) {
@@ -62,7 +64,9 @@ function median(reports) {
   return Object.fromEntries(Object.keys(first).map((key) => [key, median(reports.map((report) => report[key]))]));
 }
 
-const files = source ? { [plain ? source.replace(/\.json$/, '.txt') : source]: join(root, 'bench-data', source) } : {};
+const name = plain ? source?.replace(/\.json$/, '.txt') : source;
+const copies = Array.from({ length: source ? tabs : 0 }, (_, index) => (index ? `${index + 1}-${name}` : name));
+const files = Object.fromEntries(copies.map((copy) => [copy, join(root, 'bench-data', source)]));
 const reports = [];
 for (let run = 0; run < runs; run++) {
   const mac = process.platform === 'darwin';

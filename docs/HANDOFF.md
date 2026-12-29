@@ -154,7 +154,7 @@ Handle these in the design. They are expensive to add later.
 10. **YAML formatting can destroy comments.** Ship validation first. Add formatting only if comments, anchors and quoting survive.
 11. **JSON numbers.** `JSON.parse` corrupts integers above 2^53. Format by token instead of parsing and re-serializing.
 12. **The Mac App Store sandbox limits file access.** See section 9. It affects saving, session restore, folder search and the command line, so build for it from the start.
-13. **Close behavior.** On macOS, closing the last window does not normally quit the app, and Cmd+Q must still save the session.
+13. **Close behavior.** On macOS, closing the last window does not normally quit the app, and Cmd+Q must still save the session. Tauri has no event for Quit in the Dock or for logging out: see `docs/decisions/0007-tabs-and-closing.md`.
 
 ## 6. Language detection
 

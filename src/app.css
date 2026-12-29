@@ -6,6 +6,7 @@
   /* Translucent, because the selection is drawn behind the active line. */
   --active-line: light-dark(#8c959f1a, #ffffff0d);
   --selection: light-dark(#b6d7ff, #2e4a6b);
+  --accent: light-dark(#0969da, #6ea8fe);
   --font-ui: system-ui, sans-serif;
   --font-mono: 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
 }

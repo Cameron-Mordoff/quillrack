@@ -2,6 +2,7 @@
 import type { EditorView } from '@codemirror/view';
 import { isMac, type CommandRegistry, type Source } from '../shared/commands';
 
+const KEY_CODES: Record<string, number> = { Tab: 9, PageUp: 33, PageDown: 34 };
 const OUTSIDE = 'select[aria-label="Encoding"]';
 
 interface Step {
@@ -15,6 +16,8 @@ interface Step {
 interface Outcome extends Step, Record<Source, number> {
   /** The command that ran. */
   command?: string;
+  /** The last key that reached the page. */
+  seen?: string;
   /** F5 and Ctrl+R must never reload the page, because that would lose unsaved text. */
   reloaded: boolean;
 }
@@ -38,16 +41,16 @@ export function checkShortcuts(view: EditorView, commands: CommandRegistry): voi
     const key = commands.keyOf(command);
     if (!key) continue;
     const parts = key.split('-');
-    const letter = parts.at(-1) ?? '';
+    const name = parts.at(-1) ?? '';
     const shiftKey = parts.includes('Shift');
     for (const target of [view.contentDOM, outside]) {
       ran = [];
       const event = new KeyboardEvent('keydown', {
-        key: shiftKey ? letter.toUpperCase() : letter,
+        key: shiftKey && name.length === 1 ? name.toUpperCase() : name,
         // CodeMirror looks up shifted letters by this, and real events always have it.
-        keyCode: letter.toUpperCase().charCodeAt(0),
-        ctrlKey: !isMac,
-        metaKey: isMac,
+        keyCode: KEY_CODES[name] ?? name.toUpperCase().charCodeAt(0),
+        ctrlKey: parts.includes(isMac ? 'Ctrl' : 'Mod') || parts.includes('Ctrl'),
+        metaKey: isMac && parts.includes('Mod'),
         shiftKey,
         bubbles: true,
         cancelable: true,
@@ -66,11 +69,16 @@ export function checkShortcuts(view: EditorView, commands: CommandRegistry): voi
 const STORE = 'shortcut-outcomes';
 const CLIPBOARD = 'Edit > Cut, then Edit > Paste';
 
-function guidedSteps(commands: CommandRegistry): Step[] {
+/** `only` holds the first parts of command IDs. Without it, everything is tested. */
+function guidedSteps(commands: CommandRegistry, only: string[]): Step[] {
   const keys = commands.all().flatMap((command) => {
     const what = commands.keyOf(command);
     return what ? { what, expected: command.id } : [];
   });
+  if (only.length) {
+    const chosen = keys.filter(({ expected }) => only.includes(expected) || only.includes(expected.split('.')[0] ?? ''));
+    return chosen.map((key) => ({ ...key, from: 'editor' }));
+  }
   return [
     ...keys.map((key) => ({ ...key, from: 'editor' }) as const),
     // A list has its own use for some keys. checkShortcuts covers the rest.
@@ -90,8 +98,9 @@ function guidedSteps(commands: CommandRegistry): Step[] {
 export async function testShortcuts(
   view: EditorView,
   commands: CommandRegistry,
+  only: string[],
 ): Promise<{ outcomes: Outcome[] }> {
-  const steps = guidedSteps(commands);
+  const steps = guidedSteps(commands, only);
   const outcomes = JSON.parse(sessionStorage.getItem(STORE) ?? '[]') as Outcome[];
   const store = () => sessionStorage.setItem(STORE, JSON.stringify(outcomes));
 
@@ -104,7 +113,12 @@ export async function testShortcuts(
   });
   window.addEventListener(
     'keydown',
-    ({ key }) => (pressed ||= !['Control', 'Meta', 'Shift', 'Alt'].includes(key)),
+    ({ key, ctrlKey, metaKey, shiftKey, altKey }) => {
+      if (['Control', 'Meta', 'Shift', 'Alt'].includes(key)) return;
+      pressed = true;
+      const held = [ctrlKey && 'Ctrl', metaKey && 'Cmd', altKey && 'Alt', shiftKey && 'Shift', key];
+      if (current) current.seen = held.filter(Boolean).join('+');
+    },
     true,
   );
 

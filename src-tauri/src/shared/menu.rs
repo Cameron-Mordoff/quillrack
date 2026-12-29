@@ -7,9 +7,7 @@ use serde::Deserialize;
 use tauri::{
     AppHandle, Manager,
     ipc::Channel,
-    menu::{
-        AboutMetadata, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
-    },
+    menu::{AboutMetadata, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID},
 };
 
 type Item = Box<dyn IsMenuItem<tauri::Wry>>;
@@ -26,13 +24,12 @@ pub enum MenuEntry {
 
 /// What the system does itself, with its own shortcut for it.
 ///
-/// `Quit` ends the app without asking the window first on Windows, so use `CloseWindow` there.
+/// Closing and quitting are missing on purpose: they have to ask about unsaved changes first.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NativeItem {
     About,
     BringAllToFront,
-    CloseWindow,
     Copy,
     Cut,
     Fullscreen,
@@ -40,7 +37,6 @@ pub enum NativeItem {
     HideOthers,
     Minimize,
     Paste,
-    Quit,
     Services,
     ShowAll,
     Zoom,
@@ -57,13 +53,12 @@ pub enum Role {
 #[derive(Default)]
 pub struct MenuListener(Mutex<Option<Channel<String>>>);
 
-/// For `Builder::on_menu_event`. Needs a managed `MenuListener`.
-pub fn forward(app: &AppHandle, event: MenuEvent) {
+/// Runs a command in the page, as if it was picked in the menu. Returns false if the page is not
+/// listening yet. Needs a managed `MenuListener`.
+pub fn run(app: &AppHandle, id: &str) -> bool {
     let listener = app.state::<MenuListener>();
-    if let Some(channel) = &*listener.0.lock().unwrap_or_else(PoisonError::into_inner) {
-        // This fails only if the page is gone, and then there is nobody to tell.
-        let _ = channel.send(event.id().0.clone());
-    }
+    let channel = listener.0.lock().unwrap_or_else(PoisonError::into_inner);
+    channel.as_ref().is_some_and(|channel| channel.send(id.to_owned()).is_ok())
 }
 
 /// Replaces the menu bar. Call it on the main thread, because each item is made there.
@@ -117,7 +112,6 @@ fn native(
             PredefinedMenuItem::about(app, title, Some(about))
         }
         NativeItem::BringAllToFront => PredefinedMenuItem::bring_all_to_front(app, title),
-        NativeItem::CloseWindow => PredefinedMenuItem::close_window(app, title),
         NativeItem::Copy => PredefinedMenuItem::copy(app, title),
         NativeItem::Cut => PredefinedMenuItem::cut(app, title),
         NativeItem::Fullscreen => PredefinedMenuItem::fullscreen(app, title),
@@ -125,7 +119,6 @@ fn native(
         NativeItem::HideOthers => PredefinedMenuItem::hide_others(app, title),
         NativeItem::Minimize => PredefinedMenuItem::minimize(app, title),
         NativeItem::Paste => PredefinedMenuItem::paste(app, title),
-        NativeItem::Quit => PredefinedMenuItem::quit(app, title),
         NativeItem::Services => PredefinedMenuItem::services(app, title),
         NativeItem::ShowAll => PredefinedMenuItem::show_all(app, title),
         NativeItem::Zoom => PredefinedMenuItem::maximize(app, title),

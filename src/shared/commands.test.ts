@@ -30,6 +30,8 @@ describe('CommandRegistry', () => {
     const entry = { kind: 'command', id: 'redo', title: 'Redo' };
     expect(new CommandRegistry([redo], false).menuEntry('redo')).toEqual({ ...entry, shortcut: 'CmdOrCtrl+Y' });
     expect(new CommandRegistry([redo], true).menuEntry('redo')).toEqual({ ...entry, shortcut: 'CmdOrCtrl+Shift+Z' });
+    const none = command('a', { key: 'F9', mac: '' });
+    expect(new CommandRegistry([none], true).menuEntry('a')).toEqual({ kind: 'command', id: 'a', title: 'a' });
     expect(new CommandRegistry([command('a')]).menuEntry('a')).toEqual({ kind: 'command', id: 'a', title: 'a' });
   });
 

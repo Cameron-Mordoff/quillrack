@@ -9,8 +9,8 @@ import { CommandRegistry, isMac } from './shared/commands';
 const target = document.getElementById('app');
 if (!target) throw new Error('Missing #app element');
 
-const workspace = new Workspace(await newDocument());
-const commands = new CommandRegistry(createCommands(workspace));
+const workspace = new Workspace(await newDocument('Untitled'));
+const commands = new CommandRegistry(createCommands(workspace, isMac));
 // Before anything is drawn, because the menu bar pushes the page down on Windows.
 await setMenu(createMenu(commands, isMac), (id) => commands.run(id, 'menu')).catch((error: unknown) => {
   workspace.message = `The menu could not be shown: ${errorMessage(error)}`;
