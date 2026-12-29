@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { json } from '@codemirror/lang-json';
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { syntaxHighlighting } from '@codemirror/language';
 import { EditorState, type Extension, type Text } from '@codemirror/state';
 import {
   drawSelection,
@@ -10,6 +10,7 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
+import { highlightStyle } from './highlight-style';
 import { readEndings, trackLineEndings, type LineEnding } from './line-endings';
 
 const theme = EditorView.theme({
@@ -53,7 +54,7 @@ const isJson = (name: string) => name.toLowerCase().endsWith('.json');
 
 export function highlighting(name: string, size: number): Extension {
   if (!isJson(name) || size > HIGHLIGHT_LIMIT) return [];
-  return [json(), syntaxHighlighting(defaultHighlightStyle)];
+  return [json(), syntaxHighlighting(highlightStyle)];
 }
 
 /** What to call the language of a file. */
