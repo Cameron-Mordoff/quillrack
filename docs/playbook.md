@@ -79,4 +79,5 @@ npm run bench:all
 - **Content security policy and CodeMirror.** CodeMirror adds its own style tag at run time, which a strict policy blocks. Tauri puts a nonce on the inline style tag in `index.html`, and `src/lib/editor/setup.ts` passes that nonce to CodeMirror. Do not add `'unsafe-inline'`, and do not remove that tag.
 - **TypeScript 7.** `svelte-check` supports it only experimentally and needs an extra package, so the project uses TypeScript 6.
 - **Git line endings.** `test-fixtures/` is marked `-text`. Without that, Git rewrites the fixtures on Windows.
+- **Saved scripts in the sandbox.** macOS adds a quarantine mark (`0082`) to every file that a sandboxed app saves. A saved shell script still runs from the terminal, so leave out the `files.user-selected.executable` entitlement. It avoids the mark, but a developer [reported an App Store rejection](https://developer.apple.com/forums/thread/115610) for it.
 - **App icons.** `npm run tauri icon` also creates iOS, Android and Microsoft Store images. Keep only the five files listed in `tauri.conf.json`.

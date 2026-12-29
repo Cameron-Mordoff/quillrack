@@ -20,17 +20,15 @@ name=$(basename "$file")
 trap 'chflags nouchg "$file" 2>/dev/null; rm -rf "$work"' EXIT
 
 failed=0
-forget=
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; failed=1; }
 check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1"; echo "      expected: $3"; echo "      got:      $2"; fi; }
 contains() { if grep -q -- "$2" "$out"; then pass "$1"; else fail "$1"; sed 's/^/      /' "$out"; fi; }
 buddy() { /usr/libexec/PlistBuddy -c "$1" "$2"; }
 
-# Usage: sign <variant> [grant|no-executable]
+# Usage: sign <variant> [grant]
 # Signs a copy of the app. The variants have their own identifiers, so they do not share a container.
-#   grant          lets the app use the test file without a dialog. For the first launch in CI only.
-#   no-executable  leaves out the entitlement for writing executable files.
+#   grant  lets the app use the test file without a dialog. For the first launch in CI only.
 sign() {
   local variant=$1 extra=${2:-} plist="$work/$1.plist"
   copy="$work/$variant.app"
@@ -38,7 +36,6 @@ sign() {
   if [ ! -d "$copy" ]; then ditto "$app" "$copy"; fi
   cp "$root/src-tauri/Entitlements.sandbox.plist" "$plist"
   if [ "$variant" = no-network ]; then buddy 'Delete :com.apple.security.network.client' "$plist"; fi
-  if [ "$extra" = no-executable ]; then buddy 'Delete :com.apple.security.files.user-selected.executable' "$plist"; fi
   if [ "$extra" = grant ]; then
     local key=':com.apple.security.temporary-exception.files.absolute-path.read-write'
     buddy "Add $key array" "$plist"
@@ -56,7 +53,6 @@ launch() {
   local scenario=$1 seconds=$2 lock=${3:-} pid
   out="$work/output.txt"
   QUILLRACK_HARNESS_SCENARIO="$scenario" QUILLRACK_HARNESS_ONLY="$file" QUILLRACK_HARNESS_PICK="$pick" \
-    QUILLRACK_HARNESS_FORGET="$forget" \
     QUILLRACK_HARNESS_FORBIDDEN="$root/package.json" "$copy/Contents/MacOS/quillrack-harness" >"$out" 2>&1 &
   pid=$!
   for _ in $(seq 1 $((seconds * 2))); do
@@ -72,7 +68,8 @@ launch() {
 # Usage: append <word> [pause in ms]
 append() { printf '{"kind":"append","files":["%s"],"line":"# %s","pause":%s}' "$name" "$1" "${2:-0}"; }
 saved() { grep -q '"message":"Saved"' "$out"; }
-attributes() { xattr "$file" | sort | tr '\n' ' '; }
+# Without the quarantine mark, which macOS adds to every file that a sandboxed app saves.
+attributes() { xattr "$file" | grep -v '^com.apple.quarantine$' | sort | tr '\n' ' '; }
 quarantine() { xattr -p com.apple.quarantine "$file" 2>/dev/null || echo none; }
 unmark() { xattr -d com.apple.quarantine "$file" 2>/dev/null; }
 runs() { local message; if message=$("$file" 2>&1); then echo yes; else echo "no: $message"; fi; }
@@ -82,7 +79,7 @@ startup='{"kind":"startup","files":[]}'
 echo "Quillrack sandbox check, $(date '+%Y-%m-%d %H:%M')"
 echo "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m), file chosen by: $pick"
 echo
-# A shell script, because macOS can mark files saved in the sandbox so that they no longer run.
+# A shell script, because some quarantine marks stop a saved script from running.
 text=$'#!/bin/sh\nexit 0'
 printf '%s\n' "$text" >"$file"
 chmod 750 "$file"
@@ -112,12 +109,12 @@ check "contents" "$(cat "$file")" "$text"
 check "permissions" "$(stat -f %Lp "$file")" 750
 check "access control list" "$(acl)" "$acl_before"
 check "extended attribute" "$(xattr -p com.example.note "$file" 2>&1)" kept
+check "no other attributes were added" "$(attributes)" "$attributes_before"
+echo "INFO  quarantine mark: $(quarantine)"
 if [ "$pick" = dialog ]; then
-  check "no attributes were added" "$(attributes)" "$attributes_before"
   check "the script still runs" "$(runs)" yes
 else
-  # CI's grant is not a choice by the user, so macOS may treat this save differently. Step 4 decides.
-  echo "INFO  quarantine mark: $(quarantine)"
+  # CI's grant is not a choice by the user, and macOS blocks the script after this save. Step 4 decides.
   echo "INFO  the script runs: $(runs)"
 fi
 
@@ -139,7 +136,8 @@ contains "the sandbox had forgotten the file" '^HARNESS unaided=denied'
 contains "the app reopened the file without a dialog" '^HARNESS reopened='
 contains "the app saved the file" '"message":"Saved"'
 check "contents" "$(cat "$file")" "$text"
-check "no attributes were added" "$(attributes)" "$attributes_before"
+check "no other attributes were added" "$(attributes)" "$attributes_before"
+echo "INFO  quarantine mark: $(quarantine)"
 check "the script still runs" "$(runs)" yes
 grep '^HARNESS reopened=' "$out" | sed 's/^HARNESS reopened=/INFO  bookmark /'
 
@@ -147,31 +145,18 @@ echo "5. For information"
 buddy 'Set :CFBundleVersion 9.9.9' "$copy/Contents/Info.plist"
 sign main
 launch "$(append rebuilt)" 30 || true
-if saved; then text+=$'\n# rebuilt'; echo "INFO  the bookmark survives a rebuild with an ad-hoc signature: yes"; else echo "INFO  the bookmark survives a rebuild with an ad-hoc signature: no"; fi
+if saved; then
+  text+=$'\n# rebuilt'
+  echo "INFO  the bookmark survives a rebuild with an ad-hoc signature: yes"
+  check "the script still runs after saving a marked file" "$(runs)" yes
+else
+  echo "INFO  the bookmark survives a rebuild with an ad-hoc signature: no"
+fi
 
 chflags uchg "$file"
 launch "$(append locked)" 30 || true
 chflags nouchg "$file"
 if grep -q '^HARNESS reopened=' "$out"; then echo "INFO  a file that is already locked reopens: yes"; else echo "INFO  a file that is already locked reopens: no"; fi
-
-unmark
-sign main no-executable
-launch "$(append control)" 30 || true
-if saved; then text+=$'\n# control'; fi
-echo "INFO  without the executable entitlement, saved: $(saved && echo yes || echo no), quarantine mark: $(quarantine)"
-echo "INFO  the script runs: $(runs)"
-if [ "$pick" = dialog ]; then
-  # The same without a bookmark. This is the case that decides whether the app needs the entitlement.
-  unmark
-  forget=1
-  echo "      >>> Pick the same file once more: $file"
-  launch "$(append picked-again)" 320 || true
-  forget=
-  if saved; then text+=$'\n# picked-again'; fi
-  echo "INFO  the same, picked in the dialog, saved: $(saved && echo yes || echo no), quarantine mark: $(quarantine)"
-  echo "INFO  the script runs: $(runs)"
-fi
-sign main
 
 # Saving a downloaded file must not remove the mark that makes macOS check it.
 mark='0081;00000000;Safari;'
