@@ -30,7 +30,7 @@ Keep this list correct as scripts are added.
 - `npm run build:harness` - release build with the test harness, needed by the next three
 - `npm run e2e` - open, edit and save every fixture in the real app
 - `npm run bench:all` - all benchmarks; `npm run bench` runs one
-- `npm run shortcuts` - guided test of who receives a shortcut; you press the keys
+- `npm run shortcuts` - guided test of shortcuts and the menu; you press the keys and click
 - `npm run build:sandbox`, then `npm run mac:sandbox` - macOS sandbox check, on a Mac only
 
 ## Rules that must not be broken

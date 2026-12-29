@@ -4,7 +4,9 @@ import { forceParsing, syntaxTreeAvailable } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { invoke } from '@tauri-apps/api/core';
 import { CONVERT_TO } from './encodings';
-import { testShortcuts } from './harness-shortcuts';
+import type { CommandRegistry } from '../shared/commands';
+import { checkShortcuts, testShortcuts } from './harness-shortcuts';
+import type { Workspace } from './state/workspace.svelte';
 
 type Scenario =
   | { kind: 'startup' }
@@ -47,20 +49,23 @@ async function until(condition: () => boolean, what: string, seconds = 20): Prom
   }
 }
 
+/** What main.ts hands over. */
+export interface App {
+  workspace: Workspace;
+  commands: CommandRegistry;
+}
+let app: App;
+
 const text = (selector: string) => document.querySelector(selector)?.textContent ?? '';
 
-function button(label: string): HTMLButtonElement {
-  const found = [...document.querySelectorAll('button')].find((b) => b.textContent === label);
-  if (!found) throw new Error(`No ${label} button`);
-  return found;
-}
+const idle = () => until(() => !app.workspace.busy, 'the app to be idle');
 
-/** The buttons are disabled while the app is busy, and a click on one would be ignored. */
-const idle = () => until(() => !button('Open').disabled, 'the app to be idle');
-
-/** Waits for the page to update, or the message from the previous action would count as this one's. */
-async function click(label: string): Promise<void> {
-  button(label).click();
+/**
+ * Runs a command the way the native menu does. Waits for the page to update, or the message from
+ * the previous action would count as this one's.
+ */
+async function command(id: string): Promise<void> {
+  app.commands.run(id, 'menu');
   await task();
 }
 
@@ -76,11 +81,11 @@ function summary(values: number[]) {
   return { median: at(0.5), p95: at(0.95), worst: sorted.at(-1) };
 }
 
-/** Opens the file through the real button, and reads the marks that App.svelte leaves. */
+/** Opens the file with the real command, and reads the marks that the workspace leaves. */
 async function openFile(file: string, seconds?: number) {
   performance.clearMarks();
   const start = performance.now();
-  await click('Open');
+  await command('file.open');
   await until(() => text('.name') === file || text('.message') !== '', 'the file to open', seconds);
   if (text('.name') !== file) throw new Error(`Expected ${file}, got: ${text('.name')} ${text('.message')}`);
   const end = await painted();
@@ -98,15 +103,15 @@ async function openFile(file: string, seconds?: number) {
 }
 
 /** `seconds` is for when someone has to answer the save dialog. */
-async function clickSave(label: 'Save' | 'Save As' = 'Save', seconds?: number): Promise<string> {
-  await click(label);
-  await until(() => !button(label).disabled && text('.message') !== '', 'the save to finish', seconds);
+async function runSave(id: 'file.save' | 'file.saveAs' = 'file.save', seconds?: number): Promise<string> {
+  await command(id);
+  await until(() => !app.workspace.busy && text('.message') !== '', 'the save to finish', seconds);
   return text('.message');
 }
 
 async function save(expected = 'Saved'): Promise<number> {
   const start = performance.now();
-  const message = await clickSave();
+  const message = await runSave();
   if (message !== expected) throw new Error(`Expected "${expected}", got "${message}"`);
   return performance.now() - start;
 }
@@ -162,11 +167,11 @@ async function parseAhead(view: EditorView) {
   return { total: performance.now() - start, longest };
 }
 
-/** What a list in the toolbar shows for the open file. */
+/** What a list in the status bar shows for the open file. */
 const shown = (list: string) => text(`select[aria-label="${list}"] option`);
 
 /**
- * Picks from a list in the toolbar, as a user would. Returns false if it is not offered.
+ * Picks from a list in the status bar, as a user would. Returns false if it is not offered.
  * `meanwhile` runs while the app is still working on it.
  */
 async function pick(name: string, group: string, label: string, meanwhile = () => {}): Promise<boolean> {
@@ -235,8 +240,9 @@ async function roundTrip(files: string[]) {
   const editable: string[] = [];
   for (const file of files) {
     await openFile(file);
-    if (text('.details').startsWith('Read-only')) {
-      if (!button('Save').disabled) throw new Error(`${file} is read-only but can be saved`);
+    if (text('.read-only')) {
+      const message = await runSave();
+      if (!message.includes('is open read-only')) throw new Error(`Saving a read-only file says: ${message}`);
       continue;
     }
     await save('No changes to save');
@@ -270,12 +276,12 @@ async function saveAs(files: [string], answers: string[]) {
   type('again\n');
   await save();
 
-  await click('New');
+  await command('file.new');
   await idle();
   expectName('Untitled');
   if (view.state.doc.length) throw new Error('The new file is not empty');
   type('kept');
-  await click('Save'); // Cancelled.
+  await command('file.save'); // Cancelled.
   await idle();
   expectName('Untitled (edited)');
   if (text('.message')) throw new Error(`Cancelling says: ${text('.message')}`);
@@ -283,11 +289,11 @@ async function saveAs(files: [string], answers: string[]) {
 
   await openFile(files[0]);
   type('copy\n');
-  if ((await clickSave('Save As')) !== 'Saved') throw new Error(text('.message'));
+  if ((await runSave('file.saveAs')) !== 'Saved') throw new Error(text('.message'));
   expectName(copied);
   type('more\n');
   await save();
-  if ((await clickSave('Save As')) !== 'Saved') throw new Error(text('.message'));
+  if ((await runSave('file.saveAs')) !== 'Saved') throw new Error(text('.message'));
   expectName(replaced);
   await save('No changes to save');
 }
@@ -295,14 +301,19 @@ async function saveAs(files: [string], answers: string[]) {
 async function run(scenario: Scenario): Promise<object> {
   if (scenario.kind === 'startup') return {};
 
-  if (scenario.kind === 'roundtrip') return roundTrip(scenario.files);
+  if (scenario.kind === 'roundtrip') {
+    // Such as a menu that could not be shown.
+    if (text('.message')) throw new Error(`The app starts with a message: ${text('.message')}`);
+    checkShortcuts(editor(), app.commands);
+    return roundTrip(scenario.files);
+  }
 
   if (scenario.kind === 'saveAs') {
     await saveAs(scenario.files, scenario.saveAs);
     return {};
   }
 
-  if (scenario.kind === 'shortcuts') return testShortcuts(editor());
+  if (scenario.kind === 'shortcuts') return testShortcuts(editor(), app.commands);
 
   if (scenario.kind === 'append') {
     await openFile(scenario.files[0], 300); // Someone may have to pick it in the dialog.
@@ -310,7 +321,7 @@ async function run(scenario: Scenario): Promise<object> {
     const view = editor();
     const insert = `${scenario.line}\n`;
     view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });
-    const message = scenario.copy ? await clickSave('Save As', 300) : await clickSave();
+    const message = scenario.copy ? await runSave('file.saveAs', 300) : await runSave();
     return { message, name: text('.name') };
   }
 
@@ -334,7 +345,8 @@ async function run(scenario: Scenario): Promise<object> {
 }
 
 /** `ready` is the wall-clock time at which the empty editor had been drawn and focused. */
-export async function runHarness(ready: number): Promise<void> {
+export async function runHarness(ready: number, handedOver: App): Promise<void> {
+  app = handedOver;
   const scenario = await invoke<string | null>('harness_scenario');
   if (!scenario) return;
   const context = {

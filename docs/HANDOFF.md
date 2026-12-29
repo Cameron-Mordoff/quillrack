@@ -118,12 +118,12 @@ quillrack/
   docs/HANDOFF.md
   docs/decisions/
   src/
-    lib/commands/     command registry, keymaps
+    lib/commands/     every command, and the menu
     lib/editor/       CodeMirror setup and extensions
     lib/languages/    detection, custom grammars
     lib/tools/        pure text tools
     lib/state/        tabs, session, settings
-    shared/           candidates for reuse (section 11)
+    shared/           candidates for reuse (section 11), such as the command registry
     components/       tabs, status bar, palette, dialogs
   src-tauri/src/
     files/            open, save, encoding, line endings, watching

@@ -1,83 +1,151 @@
-/**
- * Someone presses real shortcuts, and this counts who receives them: the page, the native menu or both.
- * Simulated keys would not do, because the question is how the system routes real ones.
- */
+/** Checks that each shortcut runs its command exactly once, wherever the focus is. */
 import type { EditorView } from '@codemirror/view';
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { isMac, type CommandRegistry, type Source } from '../shared/commands';
+
+const OUTSIDE = 'select[aria-label="Encoding"]';
 
 interface Step {
-  shortcut: string;
-  /** Whether the page claims the key, as the editor does for a command it knows. */
-  claimed: boolean;
+  /** A shortcut in CodeMirror's notation, or a place in the menu. */
+  what: string;
+  from: 'editor' | 'status bar' | 'menu';
+  /** The command that has to run, if any. */
+  expected?: string;
 }
 
-interface Outcome extends Step {
-  page: number;
-  menu: number;
+interface Outcome extends Step, Record<Source, number> {
+  /** The command that ran. */
+  command?: string;
   /** F5 and Ctrl+R must never reload the page, because that would lose unsaved text. */
   reloaded: boolean;
 }
 
-const mac = navigator.userAgent.includes('Mac');
-const SHORTCUTS = ['Mod+S', 'Mod+O', 'Mod+N', 'Mod+W'];
-const STEPS: Step[] = [
-  ...SHORTCUTS.map((shortcut) => ({ shortcut, claimed: true })),
-  ...SHORTCUTS.map((shortcut) => ({ shortcut, claimed: false })),
-  { shortcut: 'Mod+R', claimed: false },
-  // On a Mac, F5 is a system key.
-  ...(mac ? [] : [{ shortcut: 'F5', claimed: false }]),
-];
-/** Not in the menu, so only the web view itself could react to them. */
-const RELOAD = ['Mod+R', 'F5'];
-
-const label = (shortcut: string) => shortcut.replace('Mod+', mac ? 'Cmd+' : 'Ctrl+');
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function matches(event: KeyboardEvent, shortcut: string): boolean {
-  const mod = shortcut.startsWith('Mod+');
-  const pressed = mac ? event.metaKey : event.ctrlKey;
-  return pressed === mod && event.key.toLowerCase() === shortcut.replace('Mod+', '').toLowerCase();
+/** Replaces what every command does, so that a test only counts. Returns what puts it back. */
+function intercept(commands: CommandRegistry, ran: (id: string, source: Source) => void): () => void {
+  const originals = commands.all().map((command) => ({ command, run: command.run }));
+  for (const { command } of originals) command.run = (source) => ran(command.id, source);
+  return () => originals.forEach(({ command, run }) => (command.run = run));
+}
+
+/** With events made up inside the page. This cannot show what the system does with real keys. */
+export function checkShortcuts(view: EditorView, commands: CommandRegistry): void {
+  const outside = document.querySelector(OUTSIDE);
+  if (!outside) throw new Error('No status bar');
+  let ran: string[] = [];
+  const restore = intercept(commands, (id) => ran.push(id));
+  for (const command of commands.all()) {
+    const key = commands.keyOf(command);
+    if (!key) continue;
+    const parts = key.split('-');
+    const letter = parts.at(-1) ?? '';
+    const shiftKey = parts.includes('Shift');
+    for (const target of [view.contentDOM, outside]) {
+      ran = [];
+      const event = new KeyboardEvent('keydown', {
+        key: shiftKey ? letter.toUpperCase() : letter,
+        // CodeMirror looks up shifted letters by this, and real events always have it.
+        keyCode: letter.toUpperCase().charCodeAt(0),
+        ctrlKey: !isMac,
+        metaKey: isMac,
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      target.dispatchEvent(event);
+      const place = target === outside ? 'the status bar' : 'the editor';
+      if (ran.join() !== command.id) throw new Error(`${key} in ${place} ran: ${ran.join() || 'nothing'}`);
+      // On a Mac the menu would run the command a second time.
+      if (!event.defaultPrevented) throw new Error(`${key} in ${place} was not claimed`);
+    }
+  }
+  restore();
 }
 
 /** The results so far live in session storage, which survives a reload of the page. */
 const STORE = 'shortcut-outcomes';
+const CLIPBOARD = 'Edit > Cut, then Edit > Paste';
 
-export async function testShortcuts(view: EditorView): Promise<{ outcomes: Outcome[] }> {
+function guidedSteps(commands: CommandRegistry): Step[] {
+  const keys = commands.all().flatMap((command) => {
+    const what = commands.keyOf(command);
+    return what ? { what, expected: command.id } : [];
+  });
+  return [
+    ...keys.map((key) => ({ ...key, from: 'editor' }) as const),
+    // A list has its own use for some keys. checkShortcuts covers the rest.
+    ...keys
+      .filter(({ what }) => ['Mod-s', 'Mod-z', 'Mod-a'].includes(what))
+      .map((key) => ({ ...key, from: 'status bar' }) as const),
+    // Not commands, so only the web view itself could react. On a Mac, F5 is a system key.
+    { what: 'Mod-r', from: 'editor' },
+    ...(isMac ? [] : [{ what: 'F5', from: 'editor' } as const]),
+    { what: 'File > Save As…', from: 'menu', expected: 'file.saveAs' },
+    { what: 'Format > Convert Line Endings > CRLF', from: 'menu', expected: 'lineEnding.crlf' },
+    { what: CLIPBOARD, from: 'menu' },
+  ];
+}
+
+/** Someone presses real keys and uses the real menu, because the question is what the system does. */
+export async function testShortcuts(
+  view: EditorView,
+  commands: CommandRegistry,
+): Promise<{ outcomes: Outcome[] }> {
+  const steps = guidedSteps(commands);
   const outcomes = JSON.parse(sessionStorage.getItem(STORE) ?? '[]') as Outcome[];
   const store = () => sessionStorage.setItem(STORE, JSON.stringify(outcomes));
 
   let current: Outcome | undefined;
+  let pressed = false;
+  intercept(commands, (id, source) => {
+    if (!current) return;
+    current.command = id;
+    current[source]++;
+  });
   window.addEventListener(
     'keydown',
-    (event) => {
-      if (!current || event.repeat || !matches(event, current.shortcut)) return;
-      current.page++;
-      // The app's own Open and Save must not run in this test.
-      event.stopImmediatePropagation();
-      if (current.claimed) event.preventDefault();
-    },
+    ({ key }) => (pressed ||= !['Control', 'Meta', 'Shift', 'Alt'].includes(key)),
     true,
   );
-  const ran = new Channel<string>((id) => {
-    if (current && id === current.shortcut) current.menu++;
-  });
-  const items = SHORTCUTS.map((id) => [id, id.replace('Mod+', 'CmdOrCtrl+')]);
-  await invoke('harness_menu', { items, ran });
 
+  const label = (key: string) => key.replace('Mod', isMac ? 'Cmd' : 'Ctrl').replaceAll('-', '+').toUpperCase();
   const show = (line: string) =>
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: `Shortcut test\n\n${line}\n` } });
-
-  for (const step of STEPS.slice(outcomes.length)) {
-    show(`${outcomes.length + 1} of ${STEPS.length}: press ${label(step.shortcut)} once`);
-    // Stored as reloaded, and corrected as soon as this page sees that it is still here.
-    outcomes.push({ ...step, page: 0, menu: 0, reloaded: true });
-    store();
-    current = { ...step, page: 0, menu: 0, reloaded: false };
+  const waitFor = async (condition: () => boolean) => {
     const deadline = Date.now() + 45_000;
-    while (current.page + current.menu === 0 && Date.now() < deadline) await wait(50);
-    // Long enough for a second delivery or a reload to happen.
-    await wait(RELOAD.includes(step.shortcut) ? 1500 : 600);
-    outcomes[outcomes.length - 1] = current;
+    while (!condition() && Date.now() < deadline) await wait(50);
+    return condition();
+  };
+
+  for (const step of steps.slice(outcomes.length)) {
+    const { what, from } = step;
+    const task = from === 'menu' ? `use the mouse to choose ${what}` : `press ${label(what)} once`;
+    show(`${outcomes.length + 1} of ${steps.length}: ${task}`);
+    if (from === 'status bar') document.querySelector<HTMLElement>(OUTSIDE)?.focus();
+    else view.focus();
+    // Stored as reloaded, and corrected as soon as this page sees that it is still here.
+    const outcome = { ...step, page: 0, menu: 0, reloaded: true };
+    outcomes.push(outcome);
+    store();
+    const now: Outcome = (current = { ...outcome, reloaded: false });
+    pressed = false;
+
+    if (what === CLIPBOARD) {
+      const all = view.state.doc.toString();
+      const start = all.indexOf('Shortcut');
+      view.dispatch({ selection: { anchor: start, head: start + 'Shortcut'.length } });
+      now.expected = 'clipboard';
+      const cut = await waitFor(() => !view.state.doc.toString().includes('Shortcut'));
+      if (cut && (await waitFor(() => view.state.doc.toString() === all))) {
+        now.command = 'clipboard';
+        now.menu = 1;
+      }
+    } else {
+      await waitFor(() => now.menu > 0 || (from !== 'menu' && pressed));
+      // Long enough for a second delivery or a reload to happen.
+      await wait(step.expected ? 600 : 1500);
+    }
+    outcomes[outcomes.length - 1] = now;
     current = undefined;
     store();
   }

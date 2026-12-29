@@ -49,9 +49,17 @@ const MB = 1024 * 1024;
 const HIGHLIGHT_LIMIT = import.meta.env.MODE === 'harness' ? 20 * MB : 2 * MB;
 
 /** JSON only for now, enough to measure what highlighting costs. Real detection comes in Phase 2. */
+const isJson = (name: string) => name.toLowerCase().endsWith('.json');
+
 export function highlighting(name: string, size: number): Extension {
-  if (!name.toLowerCase().endsWith('.json') || size > HIGHLIGHT_LIMIT) return [];
+  if (!isJson(name) || size > HIGHLIGHT_LIMIT) return [];
   return [json(), syntaxHighlighting(defaultHighlightStyle)];
+}
+
+/** What to call the language of a file. */
+export function languageOf(name: string, size: number): string {
+  if (!isJson(name)) return 'Plain text';
+  return size > HIGHLIGHT_LIMIT ? 'JSON (large file, no colors)' : 'JSON';
 }
 
 /** The nonce Tauri put on the inline style tag in index.html. Empty under the Vite dev server. */

@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import type { MenuEntry } from '../shared/commands';
 import type { LineEnding } from './editor/line-endings';
 
 /** Mirrors DocumentInfo in src-tauri/src/files/store.rs. */
@@ -48,6 +49,10 @@ export const convertDocument = (id: number, encoding: string, bom: boolean) =>
   invoke<DocumentInfo>('convert_document', { id, encoding, bom });
 
 export const closeDocument = (id: number) => invoke<void>('close_document', { id });
+
+/** Shows the native menu. `ran` gets the ID of each command that is picked in it. */
+export const setMenu = (menu: MenuEntry[], ran: (id: string) => void) =>
+  invoke<void>('set_menu', { menu, ran: new Channel(ran) });
 
 /** Every command fails with an AppError: a code, and a message written for the user. */
 export function errorMessage(error: unknown): string {
