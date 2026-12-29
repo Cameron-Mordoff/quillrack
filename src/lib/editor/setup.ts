@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { json } from '@codemirror/lang-json';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { EditorState, type Extension } from '@codemirror/state';
+import { EditorState, type Extension, type Text } from '@codemirror/state';
 import {
   drawSelection,
   EditorView,
@@ -60,7 +60,7 @@ function cspNonce(): Extension {
 }
 
 export interface EditorOptions {
-  doc?: string;
+  doc?: string | Text;
   readOnly?: boolean;
   extensions?: Extension;
 }

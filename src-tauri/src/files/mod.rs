@@ -1,5 +1,6 @@
 //! Commands for opening and saving. Contents travel as raw bytes, because JSON is slow for large files.
 
+mod charset;
 mod format;
 mod store;
 
@@ -11,6 +12,7 @@ use tauri_plugin_dialog::DialogExt;
 
 pub use store::{DocumentInfo, Documents};
 
+use self::charset::Charset;
 use crate::error::AppError;
 
 /// Shows the system open dialog. Returns nothing if the user cancels.
@@ -32,10 +34,10 @@ pub fn open_document(
     documents.open(&path).map(Some)
 }
 
-/// Hands over the contents once. Rust does not keep a second copy.
+/// Hands over the text once, as UTF-8 without a BOM. Rust does not keep a second copy.
 #[tauri::command(async)]
 pub fn read_document(id: u32, documents: State<'_, Documents>) -> Result<Response, AppError> {
-    documents.take_contents(id).map(Response::new)
+    documents.take_text(id).map(|text| Response::new(text.into_bytes()))
 }
 
 /// The body is the raw text and the `document-id` header says which document it belongs to.
@@ -46,6 +48,29 @@ pub fn save_document(request: Request<'_>, documents: State<'_, Documents>) -> R
         return Err(AppError::InvalidText);
     };
     documents.save(id, text)
+}
+
+/// Reads the file again as another encoding. `read_document` then returns the new text.
+#[tauri::command(async)]
+pub fn reopen_document_as(
+    id: u32,
+    encoding: String,
+    documents: State<'_, Documents>,
+) -> Result<DocumentInfo, AppError> {
+    let charset = Charset::named(&encoding, false).ok_or(AppError::UnknownEncoding)?;
+    documents.reopen_as(id, charset)
+}
+
+/// Changes the encoding that the next save uses.
+#[tauri::command]
+pub fn convert_document(
+    id: u32,
+    encoding: String,
+    bom: bool,
+    documents: State<'_, Documents>,
+) -> Result<DocumentInfo, AppError> {
+    let charset = Charset::named(&encoding, bom).ok_or(AppError::UnknownEncoding)?;
+    documents.convert(id, charset)
 }
 
 #[tauri::command]

@@ -6,7 +6,7 @@ const bytes = (text: string) => new TextEncoder().encode(text);
 
 /** Runs text through a real editor document, as opening and saving does. */
 const throughEditor = (file: Uint8Array) =>
-  encode(EditorState.create({ doc: decode(file, false) }).doc.toString());
+  encode(EditorState.create({ doc: decode(file) }).doc.toString());
 
 describe('decode and encode', () => {
   it.each([
@@ -24,15 +24,12 @@ describe('decode and encode', () => {
     expect(throughEditor(bytes('one\r\ntwo\r\n'))).toEqual(bytes('one\ntwo\n'));
   });
 
-  it('drops exactly one BOM', () => {
-    expect(throughEditor(bytes('\ufeffone'))).toEqual(bytes('one'));
-    expect(throughEditor(bytes('\ufeff\ufeffone'))).toEqual(bytes('\ufeffone'));
+  it('keeps a BOM character, because Rust has already dropped the real one', () => {
+    expect(throughEditor(bytes('\ufeffone'))).toEqual(bytes('\ufeffone'));
   });
 
-  it('shows invalid bytes only for read-only files', () => {
-    const invalid = new Uint8Array([0x63, 0xe9, 0x0a]);
-    expect(decode(invalid, true)).toBe('c\ufffd\n');
-    expect(() => decode(invalid, false)).toThrow();
+  it('refuses bytes that are not UTF-8', () => {
+    expect(() => decode(new Uint8Array([0x63, 0xe9, 0x0a]))).toThrow();
   });
 
   it('refuses to save half of a surrogate pair', () => {

@@ -7,6 +7,8 @@
     "allow-open-document",
     "allow-read-document",
     "allow-save-document",
+    "allow-reopen-document-as",
+    "allow-convert-document",
     "allow-close-document"
   ]
 }

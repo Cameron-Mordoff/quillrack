@@ -1,13 +1,12 @@
 /**
- * Turns file bytes into editor text. Drops one BOM, which Rust puts back on save.
- * Read-only files may be in any encoding, so invalid bytes are shown as U+FFFD.
- * Editable files are already known to be UTF-8, so an invalid byte there is an error.
+ * Turns what Rust sends into editor text. It is always UTF-8 and Rust has already dropped the BOM,
+ * so a U+FEFF at the start belongs to the text and an invalid byte is an error.
  */
-export function decode(bytes: ArrayBuffer | Uint8Array, readOnly: boolean): string {
-  return new TextDecoder('utf-8', { fatal: !readOnly }).decode(bytes);
+export function decode(bytes: ArrayBuffer | Uint8Array): string {
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
-/** Editor text with `\n` line breaks, as UTF-8. Rust restores the line endings and the BOM. */
+/** Editor text with `\n` line breaks, as UTF-8. Rust restores the line endings, encoding and BOM. */
 export function encode(text: string): Uint8Array {
   // TextEncoder silently replaces half of a surrogate pair with U+FFFD, which would lose data.
   if (!text.isWellFormed()) {
