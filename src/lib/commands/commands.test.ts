@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CommandRegistry, type MenuEntry } from '../../shared/commands';
+import { DEFAULTS } from '../settings/values';
 import { createCommands, createMenu } from './commands';
 
 const flatten = (entries: MenuEntry[]): MenuEntry[] =>
@@ -10,7 +11,7 @@ describe.each([
   ['macOS', true],
 ])('the menu on %s', (_name, mac) => {
   // Nothing is run here, so the commands need no real workspace.
-  const app = {} as Parameters<typeof createCommands>[0];
+  const app = { settings: { values: DEFAULTS } } as Parameters<typeof createCommands>[0];
   const commands = new CommandRegistry(createCommands(app, mac), mac);
   const menu = flatten(createMenu(commands, mac));
 

@@ -66,6 +66,17 @@ describe('the language of a tab', () => {
     expect(tab.length).toBe(3);
   });
 
+  it('is indented as the text says, until the user picks something', () => {
+    const tab = open('a.yaml', 'a:\n  b: c\n');
+    expect(tab.indent).toBe('  ');
+    tab.look(stateOf('words\n').doc);
+    expect(tab.indent).toBe('  ');
+    tab.chosenIndent = '\t';
+    tab.look(stateOf('a:\n    b: c\n').doc);
+    expect([tab.indent, tab.foundIndent]).toEqual(['\t', '    ']);
+    expect(open('b.yaml', 'a: b\n').indent).toBeUndefined();
+  });
+
   it('comes back after a restart, if this version knows it', () => {
     const start: StartTab = {
       document: file('a.yaml'),

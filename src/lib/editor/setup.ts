@@ -1,7 +1,15 @@
-import { defaultKeymap, history, historyKeymap, indentLess, insertTab } from '@codemirror/commands';
-import { indentUnit, language, syntaxHighlighting, type Language } from '@codemirror/language';
+import { history, indentLess, insertTab, simplifySelection, standardKeymap } from '@codemirror/commands';
+import {
+  bracketMatching,
+  getIndentUnit,
+  indentUnit,
+  language,
+  syntaxHighlighting,
+  type Language,
+} from '@codemirror/language';
 import { Compartment, countColumn, EditorSelection, EditorState, type Extension, type StateEffect } from '@codemirror/state';
 import {
+  Decoration,
   drawSelection,
   EditorView,
   highlightActiveLine,
@@ -11,8 +19,11 @@ import {
   type Command,
 } from '@codemirror/view';
 import { colorAtOnce } from './color-at-once';
+import { folding } from './folding';
 import { highlightStyle } from './highlight-style';
+import { automaticIndent } from './indent';
 import { readEndings, trackLineEndings, type Contents, type LineEnding } from './line-endings';
+import { visibleWhitespace } from './whitespace';
 
 const theme = EditorView.theme({
   '&': { height: '100%', color: 'var(--fg)', backgroundColor: 'var(--bg)' },
@@ -29,16 +40,66 @@ const theme = EditorView.theme({
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'var(--selection)',
   },
+  // Not only the background, or it would be hard to see in a selection.
+  '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': {
+    backgroundColor: 'var(--bracket)',
+    outline: '1px solid var(--muted)',
+    outlineOffset: '-1px',
+  },
+  '.cm-nonmatchingBracket, &.cm-focused .cm-nonmatchingBracket': {
+    backgroundColor: 'transparent',
+    outline: '1px solid var(--problem)',
+    outlineOffset: '-1px',
+  },
+  '.cm-foldGutter': { minWidth: '1.2em', textAlign: 'center' },
+  '.cm-foldGutter span': {
+    display: 'inline-block',
+    width: '0.45em',
+    height: '0.45em',
+    padding: '0',
+    border: 'solid var(--muted)',
+    borderWidth: '0 1.5px 1.5px 0',
+    transform: 'translateY(-0.2em) rotate(45deg)',
+  },
+  '.cm-foldGutter .closed': { transform: 'translate(-0.1em, -0.05em) rotate(-45deg)' },
+  // They would be in the way all the time otherwise.
+  '.cm-foldGutter .open': { opacity: '0' },
+  '.cm-gutters:hover .cm-foldGutter .open': { opacity: '1' },
+  '.cm-foldPlaceholder': {
+    margin: '0 2px',
+    padding: '0 5px',
+    border: '1px solid var(--border)',
+    color: 'var(--muted)',
+    backgroundColor: 'var(--active-line)',
+  },
 });
+
+const [matched, unmatched] = ['cm-matchingBracket', 'cm-nonmatchingBracket'].map((name) => Decoration.mark({ class: name }));
+
+/** In plain text, a bracket without another one is nothing special. */
+const brackets = bracketMatching({
+  renderMatch: ({ start, end, matched: isMatched }, state) => {
+    const mark = isMatched ? matched : state.facet(language) && unmatched;
+    if (!mark) return [];
+    return [start, ...(end ? [end] : [])].map(({ from, to }) => mark.range(from, to));
+  },
+});
+
+/** What only moves the cursor, types or deletes. Everything else is a command: see src/lib/commands. */
+const keys = keymap.of([...standardKeymap, { key: 'Escape', run: simplifySelection }]);
 
 export function editorExtensions(): Extension {
   return [
     lineNumbers(),
+    folding,
     highlightActiveLine(),
     highlightActiveLineGutter(),
     drawSelection(),
+    EditorState.allowMultipleSelections.of(true),
+    brackets,
+    automaticIndent,
     history(),
-    keymap.of([...defaultKeymap, ...historyKeymap]),
+    keys,
     theme,
   ];
 }
@@ -66,6 +127,18 @@ export function changeColors(state: EditorState, to: Language | undefined): Stat
   return colorPart.reconfigure(to ? [to, syntaxHighlighting(highlightStyle), colorAtOnce] : []);
 }
 
+const indentPart = new Compartment();
+const AS_IN_SETTINGS: Extension = [];
+/** Kept, so that it is easy to see if a state has one already. */
+const units = new Map<string | undefined, Extension>([[undefined, AS_IN_SETTINGS]]);
+
+/** Tabs or some spaces, if this text does not follow the settings. Undefined if it is like that already. */
+export function changeIndent(state: EditorState, unit: string | undefined): StateEffect<unknown> | undefined {
+  const extension = units.get(unit) ?? indentUnit.of(unit ?? '\t');
+  units.set(unit, extension);
+  return indentPart.get(state) === extension ? undefined : indentPart.reconfigure(extension);
+}
+
 export interface Preferences {
   /** One or more fonts, separated by commas. Empty for the usual ones. */
   fontFamily: string;
@@ -73,6 +146,7 @@ export interface Preferences {
   tabWidth: number;
   insertSpaces: boolean;
   wordWrap: boolean;
+  showWhitespace: boolean;
 }
 
 /** The user may write them as in CSS, with quotation marks. */
@@ -82,12 +156,13 @@ export const fontNames = (list: string) =>
 /** A name in quotation marks cannot be anything else than a name. */
 const fontList = (list: string) => [...fontNames(list).map((name) => JSON.stringify(name)), 'var(--font-mono)'].join(', ');
 
-/** Fills up to the next tab stop. */
+/** Fills up to the next step. */
 const insertSpacesForTab: Command = ({ state, dispatch }) => {
+  const step = getIndentUnit(state);
   const change = state.changeByRange((range) => {
     const line = state.doc.lineAt(range.head);
     const column = countColumn(line.text, state.tabSize, range.head - line.from);
-    const insert = ' '.repeat(state.tabSize - (column % state.tabSize));
+    const insert = ' '.repeat(step - (column % step));
     return { changes: { from: range.head, insert }, range: EditorSelection.cursor(range.head + insert.length) };
   });
   dispatch(state.update(change, { scrollIntoView: true, userEvent: 'input' }));
@@ -104,13 +179,15 @@ const pressTab: Command = (view) => {
 };
 
 /** What the user can change in the settings. */
-export function preferences({ fontFamily, fontSize, tabWidth, insertSpaces, wordWrap }: Preferences): Extension {
+export function preferences(values: Preferences): Extension {
+  const { fontFamily, fontSize, tabWidth, insertSpaces, wordWrap, showWhitespace } = values;
   return [
     EditorView.theme({ '.cm-scroller': { fontFamily: fontList(fontFamily), fontSize: `${fontSize}px` } }),
     EditorState.tabSize.of(tabWidth),
     indentUnit.of(insertSpaces ? ' '.repeat(tabWidth) : '\t'),
     keymap.of([{ key: 'Tab', run: pressTab, shift: indentLess }]),
     wordWrap ? EditorView.lineWrapping : [],
+    showWhitespace ? visibleWhitespace : [],
   ];
 }
 
@@ -136,6 +213,8 @@ export function createState(options: EditorOptions = {}): EditorState {
     doc: text.doc,
     extensions: [
       extensions,
+      // Before the settings, because the first one counts.
+      indentPart.of(AS_IN_SETTINGS),
       adjustable.of(preferences),
       trackLineEndings(endings),
       editorExtensions(),

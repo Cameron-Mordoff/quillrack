@@ -2,12 +2,38 @@
 import type { EditorView } from '@codemirror/view';
 import { isMac, keyParts, type CommandRegistry, type Source } from '../shared/commands';
 
-const KEY_CODES: Record<string, number> = { Tab: 9, PageUp: 33, PageDown: 34, F3: 114, ',': 188 };
+const KEY_CODES: Record<string, number> = {
+  Tab: 9,
+  Enter: 13,
+  PageUp: 33,
+  PageDown: 34,
+  ArrowUp: 38,
+  ArrowDown: 40,
+  F3: 114,
+  '=': 187,
+  ',': 188,
+  '-': 189,
+  '/': 191,
+  '[': 219,
+  '\\': 220,
+  ']': 221,
+};
+/** What these keys type with Shift on the keyboards that CodeMirror knows. */
+const SHIFTED: Record<string, string> = { '[': '{', ']': '}', '\\': '|' };
 const OUTSIDE = 'select[aria-label="Encoding"]';
 /** The names on the keys. In a sentence, "press CTRL+, once" looks like Ctrl and the plus key. */
 const SPOKEN: Record<string, string> = {
   ...(isMac ? { Mod: 'CMD', Ctrl: 'CONTROL', Alt: 'OPTION' } : { Mod: 'CTRL' }),
   ',': 'COMMA',
+  '=': 'EQUALS',
+  '-': 'MINUS',
+  '/': 'SLASH',
+  '\\': 'BACKSLASH',
+  '[': 'LEFT BRACKET [',
+  ']': 'RIGHT BRACKET ]',
+  '0': 'ZERO',
+  ArrowUp: 'UP ARROW',
+  ArrowDown: 'DOWN ARROW',
 };
 
 interface Step {
@@ -45,13 +71,13 @@ export function checkShortcuts(view: EditorView, commands: CommandRegistry): voi
   for (const command of commands.all()) {
     const key = commands.keyOf(command);
     if (!key) continue;
-    const parts = key.split('-');
+    const parts = keyParts(key);
     const name = parts.at(-1) ?? '';
     const shiftKey = parts.includes('Shift');
     for (const target of [view.contentDOM, outside]) {
       ran = [];
       const event = new KeyboardEvent('keydown', {
-        key: shiftKey && name.length === 1 ? name.toUpperCase() : name,
+        key: shiftKey && name.length === 1 ? (SHIFTED[name] ?? name.toUpperCase()) : name,
         // CodeMirror looks up shifted letters by this, and real events always have it.
         keyCode: KEY_CODES[name] ?? name.toUpperCase().charCodeAt(0),
         ctrlKey: parts.includes(isMac ? 'Ctrl' : 'Mod') || parts.includes('Ctrl'),

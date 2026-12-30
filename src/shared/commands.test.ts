@@ -20,6 +20,27 @@ describe('CommandRegistry', () => {
     expect(() => new CommandRegistry(clash, true)).toThrow('Two commands use Mod-y');
   });
 
+  it('has a second key until the user picks another one', () => {
+    const [zoom, other] = [command('zoom', { key: 'Mod-=', alsoKey: 'Mod-+' }), command('other', { key: 'Mod-b' })];
+    const registry = new CommandRegistry([zoom, other]);
+    expect(registry.keysOf(zoom)).toEqual(['Mod-=', 'Mod-+']);
+    expect(registry.menuEntry('zoom')).toMatchObject({ shortcut: 'CmdOrCtrl+=' });
+    registry.setKeys(new Map([['zoom', 'F9']]));
+    expect(registry.keysOf(zoom)).toEqual(['F9']);
+    registry.setKeys(new Map([['zoom', '']]));
+    expect(registry.keysOf(zoom)).toEqual([]);
+    expect(() => new CommandRegistry([zoom, command('b', { key: 'Mod-+' })])).toThrow('Two commands use Mod-+');
+  });
+
+  it('says in the menu what is on', () => {
+    let isOn = false;
+    const registry = new CommandRegistry([command('wrap', { isOn: () => isOn }), command('other')]);
+    expect(registry.menuEntry('wrap')).toEqual({ kind: 'command', id: 'wrap', title: 'wrap', checked: false });
+    isOn = true;
+    expect(registry.menuEntry('wrap')).toMatchObject({ checked: true });
+    expect(registry.menuEntry('other')).not.toHaveProperty('checked');
+  });
+
   it('finds a group by the start of the ID', () => {
     const registry = new CommandRegistry([command('a.b.c'), command('a.b.d'), command('a.bc'), command('a.b')]);
     expect(registry.group('a.b').map(({ id }) => id)).toEqual(['a.b.c', 'a.b.d']);

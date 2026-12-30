@@ -56,8 +56,8 @@ type RecoveryScenario =
   | { kind: 'session'; steps: Step[] };
 
 type Step =
-  /** Any command, as if picked in the menu. */
-  | { command: string }
+  /** Any command, as if picked in the menu. Reports how many ms it took to show the result, under the name `took`. */
+  | { command: string; took?: string }
   | { show: string }
   | { type: string }
   /** Puts the cursor and the top of the window at the start of these lines. */
@@ -81,10 +81,14 @@ type Step =
   /** Picks every language, one after the other. Fails if one of them does not load. */
   | { everyLanguage: true }
   /** Presses a key where the focus is. `code` is what the browser calls the key code. */
-  | { key: string; code: number; ctrl?: boolean; shift?: boolean }
+  | { key: string; code: number; ctrl?: boolean; shift?: boolean; alt?: boolean }
+  /** Turns the mouse wheel over the text. */
+  | { wheel: number; ctrl?: boolean }
+  /** Clicks beside this line to fold or unfold it. */
+  | { clickFold: number }
   /** Selects a part of the text, as offsets. */
   | { select: [number, number] }
-  /** Types into the text for this many ms, and reports the longest time in which nothing else could happen. */
+  /** Types at the end for this many ms, or at every cursor if there are several, and reports the longest time in which nothing else could happen. */
   | { typeFor: number }
   /**
    * Waits until all of this can be seen, as part of a longer text. Empty means nothing is shown there.
@@ -143,6 +147,9 @@ function expectTab(name: string | undefined, edited = false): void {
   const expected = `${name}${edited ? ' (edited)' : ''}`;
   if (shown !== expected) throw new Error(`Expected the tab ${expected}, got ${shown}. ${text('.message')}`);
 }
+
+/** The color of a word. Marked brackets and whitespace have names that start with `cm-`. */
+const COLORED = '.cm-line span[class]:not([class*="cm-"])';
 
 /** Every language is loaded when it is first used. */
 const hasColors = () => {
@@ -596,8 +603,18 @@ function look() {
     lineEnding: workspace.active.lineEnding,
     language: shown('Language'),
     colors: state.facet(language) ? workspace.active.colors.id : '',
-    isColored: document.querySelector('.cm-line span[class]') !== null,
+    isColored: document.querySelector(COLORED) !== null,
     bom: workspace.active.file.bom,
+    indent: shown('Indentation'),
+    position: text('.position'),
+    zoom: [...document.querySelectorAll('footer button')].map((button) => button.textContent.trim()).join(),
+    // What can be seen, where a folded part is one character.
+    lines: state.doc.length > 1000 ? [] : [...document.querySelectorAll('.cm-line')].map((line) => line.textContent),
+    brackets: [...document.querySelectorAll('.cm-matchingBracket')].map((element) => element.textContent),
+    unmatched: [...document.querySelectorAll('.cm-nonmatchingBracket')].map((element) => element.textContent),
+    whitespace: ['.cm-spaces', '.cm-tab', '.cm-other-space', '.cm-specialChar'].map(
+      (selector) => document.querySelectorAll(selector).length,
+    ),
     settings: lookAtSettings(),
   };
 }
@@ -770,7 +787,9 @@ async function typeFor(ms: number): Promise<object> {
   let longest = 0;
   let typed = 0;
   while (last - start < ms) {
-    append('x');
+    const { state } = editor();
+    if (state.selection.ranges.length > 1) editor().dispatch(state.replaceSelection('x'), { userEvent: 'input.type' });
+    else append('x');
     typed++;
     await task(10);
     const now = performance.now();
@@ -791,7 +810,7 @@ async function scrollThrough(): Promise<{ pages: number; late: number; longest: 
       const place = line.getBoundingClientRect();
       return line.textContent && place.top < bottom && place.bottom > top;
     });
-    return visible.find((line) => !line.querySelector('span[class]'))?.textContent;
+    return visible.find((line) => !line.querySelector(COLORED))?.textContent;
   };
   const result = { pages: 0, late: 0, longest: 0 };
   const go = async (top: number) => {
@@ -828,7 +847,11 @@ async function sessionStep(step: Step): Promise<object> {
       if (!step.byTimer) comeBack();
     }
   }
-  if ('command' in step) await command(step.command);
+  if ('command' in step) {
+    const start = performance.now();
+    await command(step.command);
+    if (step.took) return { [step.took]: Math.round((await painted()) - start) };
+  }
   if ('show' in step) {
     const tab = workspace.tabs.find(({ file }) => file.name === step.show);
     if (!tab) throw new Error(`There is no tab ${step.show}`);
@@ -855,9 +878,25 @@ async function sessionStep(step: Step): Promise<object> {
     await task(200); // Until it is in the file.
   }
   if ('key' in step) {
-    const { key, code: keyCode, ctrl: ctrlKey, shift: shiftKey } = step;
-    const event = { key, keyCode, ctrlKey, shiftKey, bubbles: true, cancelable: true };
+    const { key, code: keyCode, ctrl: ctrlKey, shift: shiftKey, alt: altKey } = step;
+    const event = { key, keyCode, ctrlKey, shiftKey, altKey, bubbles: true, cancelable: true };
     (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', event));
+  }
+  if ('wheel' in step) {
+    const event = { deltaY: step.wheel, ctrlKey: step.ctrl, bubbles: true, cancelable: true };
+    document.querySelector('.cm-line')?.dispatchEvent(new WheelEvent('wheel', event));
+  }
+  if ('clickFold' in step) {
+    const { state } = editor();
+    const { top } = editor().lineBlockAt(state.doc.line(step.clickFold).from);
+    const marks = [...document.querySelectorAll('.cm-foldGutter .cm-gutterElement span')];
+    const mark = marks.find((element) => {
+      const place = element.getBoundingClientRect();
+      const y = top + editor().documentTop;
+      return place.top >= y && place.top < y + editor().defaultLineHeight;
+    });
+    if (!mark) throw new Error(`Line ${step.clickFold} cannot be folded`);
+    mark.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientY: mark.getBoundingClientRect().top }));
   }
   if ('select' in step) {
     const [anchor, head] = step.select;
@@ -890,7 +929,10 @@ async function sessionStep(step: Step): Promise<object> {
   await idle();
   if (!document.hidden) for (let i = 0; i < 3; i++) await painted();
   if ('place' in step) await invoke('harness_place', { to: step.place });
-  if ('look' in step) return { [step.look]: { ...look(), place: await invoke('harness_place', { to: null }) } };
+  if ('look' in step) {
+    const [place, checked] = [await invoke('harness_place', { to: null }), await invoke('harness_checked')];
+    return { [step.look]: { ...look(), place, checked } };
+  }
   return {};
 }
 

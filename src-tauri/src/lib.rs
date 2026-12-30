@@ -17,6 +17,11 @@ fn set_menu(app: AppHandle, menu: Vec<menu::MenuEntry>, ran: Channel<String>) ->
     menu::show(&app, &menu, ran).map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+fn check_menu_item(app: AppHandle, id: &str, checked: bool) -> Result<(), String> {
+    menu::check(&app, id, checked).map_err(|error| error.to_string())
+}
+
 pub fn run() {
     let builder = tauri::Builder::default();
     // Has to be the first plugin. macOS starts an app only once by itself, and the plugin does not
@@ -58,6 +63,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             session::start,
             set_menu,
+            check_menu_item,
             files::new_document,
             files::open_licenses,
             files::open_documents,
@@ -100,6 +106,8 @@ pub fn run() {
             harness::harness_write,
             #[cfg(feature = "harness")]
             harness::harness_append,
+            #[cfg(feature = "harness")]
+            harness::harness_checked,
         ])
         .build(tauri::generate_context!());
 

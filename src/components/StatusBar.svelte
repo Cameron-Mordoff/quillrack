@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LANGUAGE_CHOICES } from '../lib/commands/commands';
+  import { indentName, LANGUAGE_CHOICES } from '../lib/commands/commands';
   import { describePosition } from '../lib/editor/position';
   import { encodingLabel } from '../lib/encodings';
   import { LINE_ENDINGS, type Workspace } from '../lib/state/workspace.svelte';
@@ -44,7 +44,22 @@
   {#if file.readOnly}
     <span class="read-only">Read-only: {file.readOnly}</span>
   {/if}
+  {#if workspace.zoom !== 100}
+    <button title={commands.hint('view.resetZoom')} onclick={() => commands.run('view.resetZoom', 'page')}>
+      {workspace.zoom}%
+    </button>
+  {/if}
   <span class="position">{describePosition(workspace.position)}</span>
+  <select
+    aria-label="Indentation"
+    value=""
+    onchange={pick}
+    onkeydown={openFirst}
+    disabled={file.readOnly !== null}
+  >
+    <option value="" hidden>{indentName(workspace.indent)}</option>
+    {@render options(commands.group('indentation'))}
+  </select>
   <select
     aria-label="Encoding"
     value=""

@@ -11,10 +11,21 @@ import {
   type LineEnding,
   type UniformEnding,
 } from '../editor/line-endings';
+import { foldAll, FOLD_ALL_LIMIT } from '../editor/folding';
+import { findIndent } from '../editor/indent';
+import { allOccurrences, MAX_CURSORS } from '../editor/occurrences';
 import { positionOf } from '../editor/position';
 import { replaceText } from '../editor/replace';
-import { changeColors, changePreferences, changeReadOnly, createState, preferences } from '../editor/setup';
+import {
+  changeColors,
+  changeIndent,
+  changePreferences,
+  changeReadOnly,
+  createState,
+  preferences,
+} from '../editor/setup';
 import { decode, encode } from '../editor/text';
+import { zoomed, zoomWithWheel } from '../editor/zoom';
 import { encodingLabel } from '../encodings';
 import type { Settings } from '../settings/settings.svelte';
 import {
@@ -76,6 +87,8 @@ export class Workspace {
   offer = $state<string>();
   busy = $state(false);
   position = $state.raw({ line: 1, column: 1, selected: 0, cursors: 1 });
+  /** The size of the text, in percent of the one in the settings. */
+  zoom = $state(100);
   /** Whether quitting now could lose something. */
   readonly unsaved = $derived.by(
     () => this.busy || (!this.#isWrittenDown && this.tabs.some((tab) => tab.edited)),
@@ -84,6 +97,7 @@ export class Workspace {
   #view!: EditorView;
   #isAttached = false;
   #extensions: Extension = [];
+  #shortcuts: Extension = [];
   /** The shortcuts, and what the settings say about the editor. */
   #preferences: Extension = [];
   #running: Promise<void> = Promise.resolve();
@@ -139,6 +153,8 @@ export class Workspace {
       extensions,
       this.#watch(),
       EditorView.domEventObservers({ scroll: () => this.recovery.moved() }),
+      // On a Mac, Control and the wheel belong to the system.
+      isMac ? [] : zoomWithWheel((step) => this.changeZoom(step)),
     ];
     for (const tab of this.tabs) {
       tab.state = tab.isWaiting ? this.#standIn() : this.#createState(tab.file, '');
@@ -156,14 +172,41 @@ export class Workspace {
 
   /** Uses the settings, now and every time they changed. */
   configure(shortcuts: Extension): void {
+    this.#shortcuts = shortcuts;
+    this.recovery.keepsTexts = this.#settings.values.keepUnsavedText;
+    this.#usePreferences();
+    if (this.#isAttached) void this.#loadUnsaved();
+  }
+
+  /** In every tab. */
+  #usePreferences(): void {
     const { values } = this.#settings;
-    this.#preferences = [shortcuts, preferences(values)];
-    this.recovery.keepsTexts = values.keepUnsavedText;
+    const fontSize = (values.fontSize * this.zoom) / 100;
+    this.#preferences = [this.#shortcuts, preferences({ ...values, fontSize })];
     if (!this.#isAttached) return;
     const effects = changePreferences(this.#preferences);
     for (const tab of this.tabs) if (tab !== this.active) tab.state = tab.state.update({ effects }).state;
     this.#view.dispatch({ effects });
-    void this.#loadUnsaved();
+  }
+
+  /** Until the app is closed. Zero leads back to the size in the settings. */
+  changeZoom(step: 1 | -1 | 0): void {
+    const zoom = step ? zoomed(this.zoom, step) : 100;
+    if (zoom === this.zoom) return;
+    this.zoom = zoom;
+    this.#usePreferences();
+  }
+
+  /** Turns something in the settings on or off. */
+  async toggle(setting: 'wordWrap' | 'showWhitespace'): Promise<void> {
+    const settings = this.#settings;
+    // The settings cannot be changed until the user has repaired the file.
+    if (settings.isBroken) return this.tellAboutSettings(settings.summary);
+    try {
+      await settings.change(setting, !settings.values[setting]);
+    } catch (error) {
+      this.message = errorMessage(error);
+    }
   }
 
   /** If unsaved text is not kept any more, the only copy of it must not be the one that gets deleted. */
@@ -195,11 +238,14 @@ export class Workspace {
       const [before, now] = [contents(startState), contents(state)];
       if (now.doc === before.doc && now.endings === before.endings) return;
       const { active } = this;
-      const { colors } = active;
+      const { colors, indent } = active;
       active.changed(now);
-      if (isBlank(before.doc) !== isBlank(now.doc)) this.#findLanguage(active, now.doc);
+      if (isBlank(before.doc) !== isBlank(now.doc)) {
+        active.detected = active.foundIndent = undefined;
+        active.look(now.doc);
+      }
       // An update has to end before the next one.
-      if (active.colors !== colors) queueMicrotask(() => this.#color(active));
+      if (active.colors !== colors || active.indent !== indent) queueMicrotask(() => this.#adapt(active));
       this.recovery.typed();
     });
   }
@@ -232,9 +278,14 @@ export class Workspace {
   #setState(tab: Tab, state: EditorState): void {
     tab.state = state;
     if (tab !== this.active) return;
-    const effects = this.#colorsFor(tab, state);
-    this.#view.setState(effects ? state.update({ effects }).state : state);
+    const effects = this.#styleFor(tab, state);
+    this.#view.setState(effects.length ? state.update({ effects }).state : state);
     this.position = positionOf(state);
+  }
+
+  /** What depends on the text: the colors of its language, and how it is indented. */
+  #styleFor(tab: Tab, state: EditorState): StateEffect<unknown>[] {
+    return [this.#colorsFor(tab, state), changeIndent(state, tab.indent)].filter((effect) => effect !== undefined);
   }
 
   /** What gives a text the colors of its language. Undefined if it has them, or while they load. */
@@ -242,31 +293,28 @@ export class Workspace {
     const { name, description } = tab.colors;
     if (!description || description.support) return changeColors(state, description?.support?.language);
     description.load().then(
-      () => this.#color(tab),
+      () => this.#adapt(tab),
       () => this.#mention(`The colors for ${name} could not be loaded.`),
     );
     return undefined;
   }
 
-  /** Other tabs get their colors when they are shown. */
-  #color(tab: Tab): void {
+  /** Makes the editor fit to the text. For other tabs, this happens when they are shown. */
+  #adapt(tab: Tab): void {
     if (tab !== this.active) return;
-    const effects = this.#colorsFor(tab, this.#view.state);
-    if (effects) this.#view.dispatch({ effects });
-  }
-
-  /** Forgets what was found before. */
-  #findLanguage(tab: Tab, doc: Text): void {
-    tab.detected = undefined;
-    tab.findLanguage(doc);
+    const effects = this.#styleFor(tab, this.#view.state);
+    if (effects.length) this.#view.dispatch({ effects });
   }
 
   /** Without a language, it is found out again. */
   chooseLanguage(language?: Language): void {
     const { active } = this;
     active.chosen = language;
-    if (!language) this.#findLanguage(active, this.#view.state.doc);
-    this.#color(active);
+    if (!language) {
+      active.detected = undefined;
+      active.findLanguage(this.#view.state.doc);
+    }
+    this.#adapt(active);
     if (!this.busy) {
       this.#clearMessage();
       if (active.isTooLong) this.message = `This text is too long to show it in the colors of ${active.language.name}.`;
@@ -277,9 +325,42 @@ export class Workspace {
     this.#view.focus();
   }
 
-  /** For commands that CodeMirror already has, such as undo. */
-  edit(command: EditorCommand): void {
-    command(this.#view);
+  /** One step of indentation in the active tab: a tab, or some spaces. Without it, the text decides again. */
+  chooseIndent(unit?: string): void {
+    const { active } = this;
+    active.chosenIndent = unit;
+    if (!unit) active.foundIndent = findIndent(this.#view.state.doc);
+    this.#adapt(active);
+    this.#view.focus();
+  }
+
+  /** What `chooseIndent` or the text says, or else the settings. */
+  get indent(): string {
+    const { insertSpaces, tabWidth } = this.#settings.values;
+    return this.active.indent ?? (insertSpaces ? ' '.repeat(tabWidth) : '\t');
+  }
+
+  /** For commands that work on the text, such as undo. Returns false if there was nothing to do. */
+  edit(command: EditorCommand): boolean {
+    const isDone = command(this.#view);
+    this.#view.focus();
+    return isDone;
+  }
+
+  foldAll(): void {
+    if (this.#view.state.doc.length <= FOLD_ALL_LIMIT) this.edit(foldAll);
+    else this.message = 'This text is too long to fold everything at once.';
+  }
+
+  toggleComment(command: EditorCommand): void {
+    if (this.edit(command) || this.#view.state.readOnly) return;
+    this.message = `Quillrack does not know how to write comments in ${this.active.language.name}.`;
+  }
+
+  selectAllOccurrences(): void {
+    const spec = allOccurrences(this.#view.state);
+    if (spec) this.#view.dispatch(spec);
+    else this.message = `This text is there more than ${MAX_CURSORS.toLocaleString('en')} times. Use Replace instead.`;
     this.#view.focus();
   }
 
@@ -517,7 +598,7 @@ export class Workspace {
     tab.file = file;
     tab.isWaiting = false;
     tab.changed(contents(tab.state));
-    tab.findLanguage(state.doc);
+    tab.look(state.doc);
     if (draft !== null) this.recovery.loaded(file.id, contents(tab.state));
     if (tab === this.active) this.#display(tab);
   }
@@ -646,8 +727,8 @@ export class Workspace {
     }
     tab.saved = contents(this.#stateOf(tab));
     tab.changed(tab.saved);
-    tab.findLanguage(tab.saved.doc);
-    this.#color(tab);
+    tab.look(tab.saved.doc);
+    this.#adapt(tab);
   }
 
   /** For the user's choice in the bar above the text. */
@@ -789,7 +870,7 @@ export class Workspace {
         tab.saved = contents(state);
         tab.changed(tab.saved);
         this.#settled(tab, info);
-        tab.findLanguage(state.doc);
+        tab.look(state.doc);
         this.#setState(tab, state);
       } catch (error) {
         this.#setState(tab, before);
@@ -869,7 +950,7 @@ export class Workspace {
     this.#settled(tab, info);
     if (isNewName || !tab.detected) {
       tab.findLanguage(current.doc);
-      this.#color(tab);
+      this.#adapt(tab);
     }
     // It may be the file with the settings.
     void this.#settings.check();

@@ -223,6 +223,9 @@ export const quitting = () => invoke<void>('quitting');
 export const setMenu = (menu: MenuEntry[], ran: (id: string) => void) =>
   invoke<void>('set_menu', { menu, ran: new Channel(ran) });
 
+/** Shows or removes the check mark of a command in the menu. */
+export const checkMenuItem = (id: string, checked: boolean) => invoke<void>('check_menu_item', { id, checked });
+
 /** What kind of AppError it is. See src-tauri/src/error.rs. */
 export function errorCode(error: unknown): string | undefined {
   return typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : undefined;

@@ -10,7 +10,7 @@ import { createSubscriber } from 'svelte/reactivity';
 
 export const isMac = navigator.userAgent.includes('Mac');
 
-/** Where a command was started. Only the tests look at it. */
+/** Where a command was started. */
 export type Source = 'page' | 'menu';
 
 export interface Command {
@@ -24,11 +24,15 @@ export interface Command {
   key?: string;
   /** Replaces `key` on a Mac. Empty for no shortcut there. */
   mac?: string;
+  /** Does the same, but is not shown anywhere. It goes away if the user picks another shortcut. */
+  alsoKey?: string;
+  /** For something that is on or off. The menu shows a check mark. */
+  isOn?: () => boolean;
   run: (source: Source) => void;
 }
 
 export type MenuEntry =
-  | { kind: 'command'; id: string; title: string; shortcut?: string }
+  | { kind: 'command'; id: string; title: string; shortcut?: string; checked?: boolean }
   /** Something the system does itself, under its usual name unless there is a `title`. */
   | { kind: 'native'; item: NativeItem; title?: string }
   | { kind: 'separator' }
@@ -70,9 +74,10 @@ export class CommandRegistry {
     for (const command of commands) {
       if (this.#commands.has(command.id)) throw new Error(`Two commands are called ${command.id}`);
       this.#commands.set(command.id, command);
-      const key = this.keyOf(command);
-      if (key && keys.has(key)) throw new Error(`Two commands use ${key}`);
-      if (key) keys.add(key);
+      for (const key of this.keysOf(command)) {
+        if (keys.has(key)) throw new Error(`Two commands use ${key}`);
+        keys.add(key);
+      }
     }
   }
 
@@ -101,6 +106,12 @@ export class CommandRegistry {
     return custom === undefined ? defaultKey(command, this.#mac) : custom || undefined;
   }
 
+  /** The one from `keyOf` comes first. */
+  keysOf(command: Command): string[] {
+    const also = this.#customKeys.has(command.id) ? undefined : command.alsoKey;
+    return [this.keyOf(command), also].filter((key) => key !== undefined);
+  }
+
   /**
    * Replaces the shortcuts of these commands, by ID. An empty one takes it away. `shortcuts` and the menu
    * have to be made again after this.
@@ -121,7 +132,9 @@ export class CommandRegistry {
     const command = this.get(id);
     const key = this.keyOf(command);
     const shortcut = key && accelerator(key);
-    return { kind: 'command', id, title: command.label ?? command.title, ...(shortcut && { shortcut }) };
+    const checked = command.isOn?.();
+    const title = command.label ?? command.title;
+    return { kind: 'command', id, title, ...(shortcut && { shortcut }), ...(checked !== undefined && { checked }) };
   }
 }
 
@@ -149,12 +162,13 @@ export function keyText(key: string, mac: boolean): string {
 /** Makes the shortcuts work everywhere in the window, also when something else than the editor has focus. */
 export function shortcuts(registry: CommandRegistry): Extension {
   const bindings: KeyBinding[] = [];
+  const others: KeyBinding[] = [];
   for (const command of registry.all()) {
-    const key = registry.keyOf(command);
-    if (!key) continue;
     // Returning true claims the key. Without that, macOS would also run it from the menu.
     const run = () => (registry.run(command.id, 'page'), true);
-    bindings.push({ key, run, scope: 'editor window' });
+    registry.keysOf(command).forEach((key, index) => {
+      (index ? others : bindings).push({ key, run, scope: 'editor window' });
+    });
   }
   const outsideEditor = ViewPlugin.define((view) => {
     const listener = (event: KeyboardEvent) => {
@@ -164,5 +178,6 @@ export function shortcuts(registry: CommandRegistry): Extension {
     window.addEventListener('keydown', listener);
     return { destroy: () => window.removeEventListener('keydown', listener) };
   });
-  return [keymap.of(bindings), outsideEditor];
+  // The user may have given one of the others to another command, and the first one counts.
+  return [keymap.of([...bindings, ...others]), outsideEditor];
 }

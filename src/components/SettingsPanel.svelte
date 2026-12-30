@@ -137,10 +137,12 @@
       {#if missingFonts.length}<small class="problem">Not installed: {missingFonts.join(', ')}</small>{/if}
       {@render number('fontSize', 'Font size', FONT_SIZES)}
       {@render flag('wordWrap', 'Wrap long lines')}
+      {@render flag('showWhitespace', 'Show spaces and tabs')}
     </section>
 
     <section>
-      <h3>Tab key</h3>
+      <h3>Indentation</h3>
+      <p>For new files, and for those that are not indented yet. The others keep their own style.</p>
       {@render number('tabWidth', 'Tab width', TAB_WIDTHS)}
       {@render flag('insertSpaces', 'Insert spaces instead of tabs')}
     </section>

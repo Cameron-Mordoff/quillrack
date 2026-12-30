@@ -1,6 +1,7 @@
 import type { EditorState, StateEffect, Text } from '@codemirror/state';
 import { contents, lineEnding, sameContents, type Contents, type LineEnding } from '../editor/line-endings';
 import type { DocumentInfo, OnDisk, Place, StartTab } from '../ipc';
+import { findIndent } from '../editor/indent';
 import { detect } from '../languages/detect';
 import { CHOSEN_LIMIT, COLOR_LIMIT, languageWithId, PLAIN, type Language } from '../languages/list';
 
@@ -34,6 +35,12 @@ export class Tab {
   /** What the name and the text say. Undefined if they are not clear. */
   detected = $state.raw<Language>();
   readonly language = $derived.by(() => this.chosen ?? this.detected ?? PLAIN);
+  /** One step of indentation that the user picked: a tab, or some spaces. Undefined to use what the text has. */
+  chosenIndent = $state.raw<string>();
+  /** What the text has. Undefined if it is not clear. */
+  foundIndent = $state.raw<string>();
+  /** Undefined for what the settings say. */
+  readonly indent = $derived.by(() => this.chosenIndent ?? this.foundIndent);
   /** In characters. */
   length = $state(0);
   readonly isTooLong = $derived.by(
@@ -58,7 +65,7 @@ export class Tab {
     this.saved = contents(state);
     this.lineEnding = $state(lineEnding(this.saved));
     this.length = state.doc.length;
-    this.findLanguage(state.doc);
+    this.look(state.doc);
   }
 
   /** What Rust knows about a tab when the app starts. */
@@ -78,6 +85,12 @@ export class Tab {
     this.textEdited = !this.saved || !sameContents(now, this.saved);
     this.lineEnding = lineEnding(now);
     this.length = now.doc.length;
+  }
+
+  /** Finds out what kind of text this is. What was found before stays until something else is clear. */
+  look(doc: Text): void {
+    this.findLanguage(doc);
+    this.foundIndent = findIndent(doc) ?? this.foundIndent;
   }
 
   /** Looks at the name and the text. What was found before stays until something else is clear. */

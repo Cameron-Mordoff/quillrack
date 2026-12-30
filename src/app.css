@@ -12,6 +12,8 @@
   --match-border: light-dark(#bc4c00, #f0883e);
   --scope: light-dark(#54aeff26, #54aeff1f);
   --problem: light-dark(#cf222e, #ff7b72);
+  --bracket: #54aeff33;
+  --whitespace: light-dark(#8c959fb3, #ffffff40);
   --font-ui: system-ui, sans-serif;
   --font-mono: 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
 }

@@ -41,13 +41,16 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 - **UTF-8, UTF-16 and older encodings.** Files in encodings such as Windows-1252 are detected and saved back the same way. You can reopen a file with another encoding, or convert it.
 - **Line endings stay as they are.** LF, CRLF and CR all work, and in a file that mixes them every line keeps its own. Converting them is your choice, and you can undo it.
 - **Read-only when unsure.** A file it can't save safely, such as a binary file or one with invalid characters, opens read-only and says why.
-- **Native menus and shortcuts.** Every command is in the menu bar of your system. The status bar shows the cursor position, encoding, line endings and language, and lets you change the last three.
+- **Native menus and shortcuts.** Every command is in the menu bar of your system. The status bar shows the cursor position, indentation, encoding, line endings and language, and lets you change all but the first.
 - **Tabs.** Open several files at once, drag tabs into order and reopen one you closed. Each tab keeps its own undo history and scroll position.
 - **Continue where you left off.** Quitting asks nothing. The next start brings back your tabs, unsaved text, cursor and window. Closing a tab still asks about unsaved changes.
 - **Pinned tabs.** They stay on the left, and cannot be closed by accident.
 - **Unsaved text survives a crash.** Quillrack keeps a copy while you type, and brings it back after a crash, a forced quit or a power cut. At most the last two seconds of typing are lost. In very large files it can be more: about 4 seconds at 10 MB and 20 seconds at 50 MB.
 - **Find and replace.** With regex, capture groups, whole words, a live match count and an "only in the selection" option. One undo brings back everything that was replaced. A pattern that would run forever is stopped, and you can type meanwhile.
 - **143 languages with colors.** Quillrack recognizes PowerShell, YAML, JSON, XML, shell scripts and many more, by their name or by what you paste. If it isn't sure, the text stays plain. You can always pick the language yourself.
+- **Indentation that follows the file.** Quillrack sees if a file uses tabs or two, four or eight spaces, and does the same. New lines start where they belong, also in YAML and PowerShell.
+- **Several cursors.** Add one with Ctrl+click, or select every place with the same text and change all of them at once.
+- **Folding, word wrap, zoom and matching brackets.** Blocks, INI sections and `#region` can be folded. Whitespace can be shown, including the special spaces from websites that break a script.
 - **Settings you can read.** Themes, font, tabs or spaces, word wrap, shortcuts and more, in a window or in one JSON file. A mistake in the file is reported with its line and never stops the app. See [all settings](docs/settings.md).
 - **Large files.** Tested with files up to 100 MB.
 
@@ -56,7 +59,7 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 | Area | What's coming |
 |---|---|
 | **Files** | Recent files, drag and drop, opening files from the command line |
-| **Editing** | Multiple cursors, column selection, split view, macros, line operations |
+| **Editing** | Column selection, split view, macros, sorting and cleaning up lines |
 | **Search** | Find in folder, with a preview before replacing |
 | **Languages** | Colors for Bicep, Terraform, KQL, Batch and logs |
 | **IT toolkit** | JSON, XML and YAML validation, Base64, JWT decode, hashes, compare, live log view, CSV columns |
