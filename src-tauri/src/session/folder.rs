@@ -44,7 +44,15 @@ pub struct Folder {
     /// The list on disk, so that the same one is not written again.
     written: Option<Vec<u8>>,
     /// Two running apps would delete each other's files. The system lets go of it after a crash.
-    _lock: File,
+    lock: File,
+}
+
+impl Drop for Folder {
+    /// Closing the file is not enough. A program that is being started has a copy of it for a moment,
+    /// and the lock would last as long as that.
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
@@ -68,7 +76,7 @@ impl Folder {
             TryLockError::WouldBlock => io::Error::other("another Quillrack is running"),
             TryLockError::Error(error) => error,
         })?;
-        let mut folder = Self { path, last_number: 0, written: None, _lock: lock };
+        let mut folder = Self { path, last_number: 0, written: None, lock };
         folder.last_number = folder.numbers()?.into_iter().max().unwrap_or(0);
         for name in folder.names()?.iter().filter(|name| name.starts_with(UNFINISHED)) {
             let _ = fs::remove_file(folder.path.join(name));
@@ -317,6 +325,15 @@ mod tests {
         let (_dir, folder) = folder();
         let error = Folder::open(folder.path.clone()).err().unwrap();
         assert_eq!(error.to_string(), "another Quillrack is running");
+    }
+
+    #[test]
+    fn the_next_start_can_use_it_even_if_a_copy_of_the_lock_is_still_open() {
+        let (_dir, folder) = folder();
+        let path = folder.path.clone();
+        let _copy = folder.lock.try_clone().unwrap();
+        drop(folder);
+        Folder::open(path).unwrap();
     }
 
     #[cfg(unix)]
