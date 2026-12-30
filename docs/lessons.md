@@ -38,7 +38,7 @@ Add a lesson in the same change that taught it. A lesson belongs here only if it
 - **A test that fails only sometimes has a reason.** One of ours passed eight times out of nine. The cause was a real bug: a file that was slow to open took the focus, and the next keys would have gone into it. Another failed once on the Mac and never on Windows, because of a file lock. Find the order of events that fails, and make a test that forces it.
 - **Keep the hands off while the window has to stay in front.** A page hears nothing about the focus while another window has it. The tests should say so instead of failing with a riddle.
 - **Try the worst input for anything that searches.** Our first search by initials took forever on a long name with many equal letters.
-- **Test by hand with normal rights.** An app that is started from an administrator terminal runs as administrator too, and Windows then blocks drops from Explorer. `explorer.exe <path to the app>` starts it with normal rights from any terminal.
+- **Test by hand with normal rights.** An app that is started from an administrator terminal runs as administrator too, and Windows then blocks drops from Explorer. `explorer.exe <path to the app>` starts it with normal rights from any terminal. The title bar says `[Administrator]` otherwise.
 - **Windows and macOS have different web engines.** The same page behaves differently. So far: when colors are drawn, how a runaway regex ends, and who receives a shortcut.
 - **Measure release builds only**, one at a time, with the window visible.
 

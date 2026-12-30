@@ -18,7 +18,10 @@ use tauri::{
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 #[cfg(windows)]
-use crate::shared::page_crash_windows::{self, Crash};
+use crate::shared::{
+    admin_windows,
+    page_crash_windows::{self, Crash},
+};
 use crate::{
     files::Dropped,
     session::Session,
@@ -272,8 +275,11 @@ fn watch_page(window: &WebviewWindow) -> tauri::Result<()> {
     })
 }
 
+/// Also says if the app runs as administrator, because dropping files does not work then.
 #[tauri::command]
 pub fn set_title(title: String, window: WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    let title = if admin_windows::is_admin() { format!("{title} [Administrator]") } else { title };
     window.set_title(&title).map_err(|error| error.to_string())
 }
 

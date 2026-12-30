@@ -54,4 +54,4 @@ On 2026-12-30 on macOS 27.2.1 (Apple Silicon): `npm run mac:sandbox` with a real
 
 - **Dragging text with the mouse**, inside the text or from another program, does not work. Tauri takes every drop for itself as soon as the app wants to know the paths of files. It did not work in earlier versions either.
 - **Dropping a shortcut (`.lnk`)** opens the shortcut file itself, and not the file that it leads to.
-- **Dropping from Explorer while Quillrack runs as administrator.** Windows blocks that for every program, and the mouse shows a stop sign. It also happens if Quillrack was started from a terminal that runs as administrator.
+- **Dropping from Explorer while Quillrack runs as administrator.** Windows blocks that for every program, and the mouse shows a stop sign. It also happens if Quillrack was started from a terminal that runs as administrator. The title bar says `[Administrator]` then.
