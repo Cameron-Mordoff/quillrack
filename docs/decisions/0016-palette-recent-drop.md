@@ -26,6 +26,7 @@ The example in the settings for a shortcut of your own was Ctrl+Shift+P for Pin 
 - **The last 15 files** that were opened, dropped, reopened or saved under a new name. Files of the app itself, such as the settings, are not in the list.
 - **A deleted file leaves the list** when someone picks it, with a message. It stays if its folder is missing too, because then the drive may just not be connected.
 - **On a Mac, the list keeps a bookmark for each file**, as the session does. Without it, the sandbox would not let the app open the file after a restart. A file that was moved is still found.
+- **A file in the Trash counts as deleted.** The bookmark finds it there too, and until the test on the Mac, Quillrack opened it. What is saved there is gone as soon as the Trash is emptied. The same goes for tabs that come back after a restart, and for Reopen Closed File.
 - **The list is in `recent.json`** in the data folder of the app. It has the paths of files and the names of commands, and nothing of what is in the files. A damaged file counts as an empty list.
 
 ## Dropping files
@@ -42,6 +43,8 @@ A file can take a while to open. Until now, it took the focus as soon as it was 
 
 On 2026-12-30 on Windows 11, with the normal release build: a text file and a folder dropped from Explorer, a command picked in the palette, a closed file opened from File > Open Recent, and the list after a restart. All of it worked.
 
+On 2026-12-30 on macOS 27.2.1 (Apple Silicon): `npm run mac:sandbox` with a real drop from Finder, where the dropped file could be opened and saved again after a restart. With the normal release build: files and a folder dropped from Finder, a command and a file picked in the palette, the list after a restart, and a file that was renamed in Finder. All of it worked. A file in the Trash was opened there, which led to the rule above.
+
 ## Not chosen
 
 - **The recent files of the system** (the Jump List on Windows, and the Dock and Apple menus on macOS). They need code for each system, and the list in the app does the job. We can add them later.
@@ -52,4 +55,4 @@ On 2026-12-30 on Windows 11, with the normal release build: a text file and a fo
 - **Dragging text with the mouse**, inside the text or from another program, does not work. Tauri takes every drop for itself as soon as the app wants to know the paths of files. It did not work in earlier versions either.
 - **Dropping a shortcut (`.lnk`)** opens the shortcut file itself, and not the file that it leads to.
 - **Dropping from Explorer while Quillrack runs as administrator.** Windows blocks that for every program, and the mouse shows a stop sign. It also happens if Quillrack was started from a terminal that runs as administrator.
-- **A real drop in the macOS sandbox** still has to be tested. `npm run mac:sandbox` has a step for it now.
+- **The rule for the Trash** still has to be tried by hand on a Mac.

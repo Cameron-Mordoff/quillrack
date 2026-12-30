@@ -51,6 +51,7 @@ Add a lesson in the same change that taught it. A lesson belongs here only if it
 | Tauri makes no MSIX packages | Pack it with `makeappx`. The Store signs it for free | 0008 |
 | On Windows, a menu gets no shortcuts while the page has the focus | The page handles them all, and the menu only shows them | 0004 |
 | To get the paths of dropped files, Tauri takes every drop. Dragging text or anything else inside the page then does not work | Use pointer events for dragging in the page, as our tabs do | 0016 |
+| On a Mac, a bookmark follows a file into the Trash. A deleted file then opens again, and what is saved there is lost | Treat a file in the Trash as deleted | `shared/file_access` |
 | On a Mac, a file lock can outlast closing the file, because a program that is being started has a copy of it for a moment | Unlock it explicitly | `session/folder.rs` |
 | F5 and Ctrl+R reload the page, and unsaved input is gone | Turn off `browserAcceleratorKeys` | Playbook |
 | Replacing a file can lose permissions, links or the file itself | Use `FileAccess` instead of writing directly | 0006 |
