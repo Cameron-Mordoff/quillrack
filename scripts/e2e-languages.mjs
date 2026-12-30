@@ -192,6 +192,25 @@ async function longText() {
   });
 }
 
+/** CodeMirror waits before it colors what comes into view, up to a second on a Mac. We do not. */
+async function scrolling() {
+  const files = {
+    'long.sh': 'if [ -f "$FILE" ]; then echo "found"; fi # done\n'.repeat(2000),
+    'long.yaml': 'name: "value" # note\n'.repeat(2000),
+    'long.json': `[\n${'  "value",\n'.repeat(2000)}  "end"\n]`.replace(/^\[\n/, '["start",\n').replace(/\n\]$/, ']'),
+  };
+  await inFolder(files, async (dir) => {
+    const names = Object.keys(files);
+    const steps = names.flatMap((name) => [{ show: name }, { scroll: name }]);
+    const report = await session(dir, [{ command: 'file.open' }, ...steps], { pick: [names.join('|')] });
+    for (const name of names) {
+      const { pages, late, longest } = report[name];
+      console.log(`    ${name}: ${late} of ${pages} pages were drawn without colors, for up to ${longest} ms`);
+    }
+    for (const name of names) equal(report[name].late, 0, `${name} has its colors as soon as it is visible`);
+  });
+}
+
 /** Each one is a file in the app, which the security rules of the page have to allow. */
 async function everyLanguage() {
   await inFolder({}, async (dir) => {
@@ -201,4 +220,4 @@ async function everyLanguage() {
   });
 }
 
-await runTests({ detection, choice, newText, otherPrograms, longText, everyLanguage }, { chosen: process.argv.slice(2) });
+await runTests({ detection, choice, newText, otherPrograms, longText, scrolling, everyLanguage }, { chosen: process.argv.slice(2) });

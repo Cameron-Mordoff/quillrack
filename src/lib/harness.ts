@@ -76,6 +76,8 @@ type Step =
   | { set: string; to: string | number | boolean }
   /** Picks a language in the status bar. */
   | { choose: string }
+  /** Scrolls down page by page, then to the end and the start. Reports what was drawn without colors, under this name. */
+  | { scroll: string }
   /** Picks every language, one after the other. Fails if one of them does not load. */
   | { everyLanguage: true }
   /** Presses a key where the focus is. `code` is what the browser calls the key code. */
@@ -778,6 +780,36 @@ async function typeFor(ms: number): Promise<object> {
   return { typed, longest: Math.round(longest) };
 }
 
+/** Every line of the text needs something that has a color. */
+async function scrollThrough(): Promise<{ pages: number; late: number; longest: number }> {
+  const { scrollDOM } = editor();
+  const { height, top, bottom } = scrollDOM.getBoundingClientRect();
+  const plainLine = () => {
+    const lines = [...document.querySelectorAll('.cm-line')];
+    // The line with the cursor is always there, however far away it is.
+    const visible = lines.filter((line) => {
+      const place = line.getBoundingClientRect();
+      return line.textContent && place.top < bottom && place.bottom > top;
+    });
+    return visible.find((line) => !line.querySelector('span[class]'))?.textContent;
+  };
+  const result = { pages: 0, late: 0, longest: 0 };
+  const go = async (top: number) => {
+    scrollDOM.scrollTop = top;
+    const start = await painted();
+    result.pages++;
+    const plain = plainLine();
+    if (plain === undefined) return;
+    result.late++;
+    await until(() => plainLine() === undefined, `the colors of page ${result.pages}, such as ${plain}`);
+    result.longest = Math.max(result.longest, Math.round(performance.now() - start));
+  };
+  for (let page = 1; page <= 20; page++) await go(page * height);
+  await go(scrollDOM.scrollHeight);
+  await go(0);
+  return result;
+}
+
 async function sessionStep(step: Step): Promise<object> {
   const { workspace } = app;
   if ('write' in step) {
@@ -833,6 +865,7 @@ async function sessionStep(step: Step): Promise<object> {
   }
   if ('typeFor' in step) return typeFor(step.typeFor);
   if ('choose' in step) await chooseLanguage(step.choose);
+  if ('scroll' in step) return { [step.scroll]: await scrollThrough() };
   if ('everyLanguage' in step) {
     const choices = app.commands.group('language').map(({ id, label }) => ({ id, label }));
     for (const { id, label } of choices) {

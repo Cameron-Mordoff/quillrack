@@ -10,6 +10,7 @@ import {
   lineNumbers,
   type Command,
 } from '@codemirror/view';
+import { colorAtOnce } from './color-at-once';
 import { highlightStyle } from './highlight-style';
 import { readEndings, trackLineEndings, type Contents, type LineEnding } from './line-endings';
 
@@ -62,7 +63,7 @@ const colorPart = new Compartment();
  */
 export function changeColors(state: EditorState, to: Language | undefined): StateEffect<unknown> | undefined {
   if (state.facet(language) === (to ?? null)) return undefined;
-  return colorPart.reconfigure(to ? [to, syntaxHighlighting(highlightStyle)] : []);
+  return colorPart.reconfigure(to ? [to, syntaxHighlighting(highlightStyle), colorAtOnce] : []);
 }
 
 export interface Preferences {

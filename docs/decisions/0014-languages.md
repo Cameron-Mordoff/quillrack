@@ -40,13 +40,17 @@ Measured on the Windows PC (i7-12700K), release build, one run, typing at the en
 
 | | At once | After a pause |
 |---|---|---|
-| PowerShell, shell, INI, TOML, Dockerfile, Nginx, C#, diff | 1 to 2 ms | 1 to 2 ms |
+| PowerShell, shell, INI, TOML, Dockerfile, Nginx, C#, diff | 2 to 4 ms | 1 to 4 ms |
 | JSON, XML, YAML, SQL, CSS, JavaScript, TypeScript, Python | 22 to 23 ms | 2 to 3 ms |
 | HTML | 27 ms | 3 ms |
 | Markdown | 25 ms | 14 ms |
-| YAML with a comment before every item | 23 ms | 23 ms |
+| YAML with a comment before every item | 24 ms | 24 ms |
 
 The goal is 16 ms. No language has a lower limit, because it would not help: CodeMirror stops after 20 ms per key and goes on when the user pauses. Only the last row stays slow. The YAML parser cannot use its earlier work if a comment comes before every item. That costs as much at 150 KB as at 2 MB, and taking the colors away from such small files would be worse.
+
+## Scrolling
+
+CodeMirror colors the first 3,000 characters, and what comes into view later only after a pause: 0.1 seconds in Chromium, and 0.5 seconds or more in Safari. On the Mac, every new page was plain for about a second. So Quillrack does it before the page is drawn, with up to 10 ms of work per frame. A test scrolls through long files and fails if one page is drawn without its colors.
 
 ## What it costs
 
