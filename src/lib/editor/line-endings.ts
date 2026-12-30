@@ -6,7 +6,7 @@
  * - A new line break gets the ending of the line it is added to.
  * - Undo and redo bring back the endings along with the text.
  */
-import { invertedEffects } from '@codemirror/commands';
+import { invertedEffects, isolateHistory } from '@codemirror/commands';
 import {
   MapMode,
   RangeSet,
@@ -173,16 +173,15 @@ export function sameContents(a: Contents, b: Contents): boolean {
   return a.endings.usual === b.endings.usual && RangeSet.eq([a.endings.others], [b.endings.others]);
 }
 
-/** The text exactly as it goes into the file. */
-export function fileText({ doc, endings: { usual, others } }: Contents): string {
-  if (!others.size) return doc.sliceString(0, doc.length, CHARACTERS[usual]);
-
-  const parts: string[] = [];
+/** The text exactly as it goes into the file, in parts of any size. */
+function* fileParts({ doc, endings: { usual, others } }: Contents): Generator<string> {
   const mark = others.iter();
   let at = 0;
+  let lastBreak = '';
   for (const piece = doc.iter(); !piece.next().done; ) {
     if (!piece.lineBreak) {
-      parts.push(piece.value);
+      yield lastBreak + piece.value;
+      lastBreak = '';
       at += piece.value.length;
       continue;
     }
@@ -193,14 +192,48 @@ export function fileText({ doc, endings: { usual, others } }: Contents): string 
     }
     // An edit can leave an LF right after a CR. Those would be read as one break, and an empty line
     // would be lost, so the CR becomes a CRLF.
-    if (ending === 'lf' && parts.at(-1) === '\r') parts[parts.length - 1] = '\r\n';
-    parts.push(CHARACTERS[ending]);
+    yield ending === 'lf' && lastBreak === '\r' ? '\r\n' : lastBreak;
+    lastBreak = CHARACTERS[ending];
     at++;
   }
-  return parts.join('');
+  yield lastBreak;
+}
+
+/** The text exactly as it goes into the file. */
+export function fileText(contents: Contents): string {
+  const { doc, endings } = contents;
+  if (!endings.others.size) return doc.sliceString(0, doc.length, CHARACTERS[endings.usual]);
+  return [...fileParts(contents)].join('');
+}
+
+/**
+ * The same as `fileText` in pieces of about `size` characters, each made only when it is asked for.
+ * There is always at least one. None ends in the middle of a character.
+ */
+export function* filePieces(contents: Contents, size: number): Generator<string> {
+  let rest = '';
+  for (const part of fileParts(contents)) {
+    rest += part;
+    while (rest.length > size) {
+      const last = rest.charCodeAt(size - 1);
+      const end = last >= 0xd800 && last < 0xdc00 ? size + 1 : size;
+      yield rest.slice(0, end);
+      rest = rest.slice(end);
+    }
+  }
+  yield rest;
 }
 
 /** Gives every line the same ending. It is one step in the undo history. */
 export function convertLineEndings(ending: UniformEnding): TransactionSpec {
   return { effects: setEndings.of(uniform(ending)) };
+}
+
+/** Replaces the whole text, line endings included. One undo brings all of it back. */
+export function replaceText({ doc }: EditorState, text: string, ending: LineEnding): TransactionSpec {
+  return {
+    changes: { from: 0, to: doc.length, insert: text },
+    effects: setEndings.of(readEndings(text, ending)),
+    annotations: isolateHistory.of('full'),
+  };
 }

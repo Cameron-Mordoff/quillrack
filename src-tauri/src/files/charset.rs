@@ -4,12 +4,35 @@ use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{
     EncoderResult, Encoding, ISO_2022_JP, REPLACEMENT, UTF_8, UTF_16BE, UTF_16LE, X_USER_DEFINED,
 };
+use serde::{Deserialize, Serialize};
 
 /// How the characters of a file are stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "Named", try_from = "Named")]
 pub struct Charset {
     pub encoding: &'static Encoding,
     pub bom: bool,
+}
+
+/// A charset in the recovery files.
+#[derive(Serialize, Deserialize)]
+struct Named {
+    name: String,
+    bom: bool,
+}
+
+impl From<Charset> for Named {
+    fn from(charset: Charset) -> Self {
+        Self { name: charset.name().to_owned(), bom: charset.bom }
+    }
+}
+
+impl TryFrom<Named> for Charset {
+    type Error = &'static str;
+
+    fn try_from(Named { name, bom }: Named) -> Result<Self, Self::Error> {
+        Self::named(&name, bom).ok_or("unknown encoding")
+    }
 }
 
 /// UTF-8 without a BOM, for new files.

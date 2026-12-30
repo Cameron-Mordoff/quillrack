@@ -13,7 +13,8 @@ use tauri::{
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
-pub use store::{DocumentInfo, Documents};
+pub use format::LineEnding;
+pub use store::{DocumentInfo, Documents, SavedDocument};
 
 use self::charset::Charset;
 use crate::error::AppError;
@@ -165,10 +166,10 @@ pub fn ask_to_save(
     })
 }
 
-/// Where the originals are of files whose save was cut off, for example by a power cut.
-#[tauri::command]
-pub fn interrupted_saves(documents: State<'_, Documents>) -> Vec<PathBuf> {
-    documents.interrupted_saves()
+/// Opens the originals of files whose save was cut off, for example by a power cut.
+#[tauri::command(async)]
+pub fn open_backups(documents: State<'_, Documents>) -> Opened {
+    Opened::new(&documents, documents.interrupted_saves())
 }
 
 /// Reads the file again as another encoding. `read_document` then returns the new text.

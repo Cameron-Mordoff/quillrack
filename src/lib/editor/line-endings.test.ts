@@ -4,9 +4,11 @@ import { describe, expect, it } from 'vitest';
 import {
   contents,
   convertLineEndings,
+  filePieces,
   fileText,
   lineEnding,
   readEndings,
+  replaceText,
   sameContents,
   trackLineEndings,
   type LineEnding,
@@ -238,5 +240,42 @@ describe('random edits in mixed files', () => {
       expect(editor.file, `seed ${seed}, all redone`).toBe(states.at(-1)?.file);
     }
     expect(undone).toBeGreaterThan(1000);
+  });
+});
+
+describe('unsaved text', () => {
+  it.each([1, 2, 3, 7, 1000])('is cut into pieces of %i characters without changing it', (size) => {
+    for (const text of ['', 'a', MIXED, '\r\r\n\n\r\n', '\u{1f600}\u{1f600}a\u{1f600}', 'long line '.repeat(50)]) {
+      const pieces = [...filePieces(contents(new Editor(text).state), size)];
+      expect(pieces.join('')).toBe(text);
+      expect(pieces.every((piece) => piece.isWellFormed() && piece.length <= size + 1)).toBe(true);
+      expect(pieces.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('is cut the same way as the file is written, also where an LF follows a CR', () => {
+    const editor = new Editor('one\rtwo\nthree\r\nfour\nfive\n');
+    editor.replace('two', '');
+    expect([...filePieces(contents(editor.state), 2)].join('')).toBe(editor.file);
+  });
+
+  it.each([
+    ['crlf', 'one\r\ntwo', 'lf', 'one\nchanged\n'],
+    ['crlf', 'one', 'crlf', 'no breaks'],
+    ['lf', 'one\ntwo\n', 'mixed', MIXED],
+    ['mixed', MIXED, 'cr', 'one\rtwo'],
+    ['mixed', MIXED, 'mixed', ''],
+  ] as const)('comes back over a %s file, and one undo returns to the file', (before, file, after, unsaved) => {
+    const editor = new Editor(file, before);
+    const saved = contents(editor.state);
+    editor.dispatch(replaceText(editor.state, unsaved, after));
+    expect(editor.file).toBe(unsaved);
+    editor.dispatch({ changes: { from: 0, insert: 'more' } });
+    editor.undo();
+    expect(editor.file).toBe(unsaved);
+    editor.undo();
+    expect(editor.file).toBe(file);
+    expect(sameContents(contents(editor.state), saved)).toBe(true);
+    expect(undoDepth(editor.state)).toBe(0);
   });
 });

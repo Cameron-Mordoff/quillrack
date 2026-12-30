@@ -22,6 +22,46 @@ export interface DocumentInfo {
   isNew: boolean;
 }
 
+/** Mirrors Start in src-tauri/src/session/mod.rs. */
+export interface Start {
+  /** A new document, for the case that there is nothing else to show. */
+  empty: DocumentInfo;
+  /** What was open when the app or the page stopped without closing. */
+  tabs: RestoredTab[];
+  /** Which of `tabs` to show. */
+  active: number;
+  /** Errors for `errorMessage`. */
+  failed: unknown[];
+  /** Whether unsaved text can be kept from now on. */
+  canRecover: boolean;
+  /** Where the originals are of files whose save was cut off, for example by a power cut. */
+  backups: string[];
+}
+
+export interface RestoredTab {
+  document: DocumentInfo;
+  /** Whether `readDocument` has the text on disk. */
+  hasFileText: boolean;
+  /** How the lines of its unsaved text end. Null if there is none for `readDraft`. */
+  draft: LineEnding | null;
+}
+
+/** For a page that starts, before anything else. Rust forgets what an earlier page had open. */
+export const start = () => invoke<Start>('start');
+
+/** The unsaved text of a restored tab. Works once, because Rust hands it over. */
+export const readDraft = (id: number) => invoke<ArrayBuffer>('read_draft', { id });
+
+/** Sends a piece of an unsaved text. It counts from the next `saveSession` after the last piece. */
+export const saveDraft = (id: number, offset: number, isLast: boolean, piece: Uint8Array) =>
+  invoke<void>('save_draft', piece, {
+    headers: { 'document-id': String(id), 'draft-offset': String(offset), ...(isLast && { 'draft-last': '1' }) },
+  });
+
+/** Writes down what is open. `draft` is how the lines of the text sent last end, if it is still unsaved. */
+export const saveSession = (tabs: { id: number; draft: LineEnding | null }[], active: number) =>
+  invoke<void>('save_session', { tabs, active });
+
 /** An empty document. There is no text to read for it. */
 export const newDocument = (name: string) => invoke<DocumentInfo>('new_document', { name });
 
@@ -52,8 +92,8 @@ export const saveDocument = (id: number, text: Uint8Array) =>
 export const saveDocumentAs = (id: number, text: Uint8Array) =>
   invoke<DocumentInfo | null>('save_document_as', text, { headers: { 'document-id': String(id) } });
 
-/** Where the originals are of files whose save was cut off, for example by a power cut. */
-export const interruptedSaves = () => invoke<string[]>('interrupted_saves');
+/** Opens the originals of files whose save was cut off. */
+export const openBackups = () => invoke<Opened>('open_backups');
 
 /** Reads the file again as another encoding. Follow it with `readDocument`. */
 export const reopenDocumentAs = (id: number, encoding: string) =>

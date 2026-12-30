@@ -129,7 +129,7 @@ npm run bench:all
 npm run shortcuts
 ```
 
-- `npm run e2e` opens, edits, undoes and saves every file in `test-fixtures/`, then compares the bytes on disk. It also goes through tabs, the questions about unsaved changes, and closing. For this test only, `HARNESS_PROFILE=debug` with `npm run build:harness -- --debug` is much quicker to build.
+- `npm run e2e` opens, edits, undoes and saves every file in `test-fixtures/`, then compares the bytes on disk. It also goes through tabs, the questions about unsaved changes, and closing. Then it kills the app while typing, and only its page, and checks that the text comes back. On a Mac, the test that kills the page runs in CI only. `node scripts/e2e-recovery.mjs 30` does that 30 times. For this test only, `HARNESS_PROFILE=debug` with `npm run build:harness -- --debug` is much quicker to build.
 - Run `node scripts/gen-bench-files.mjs` once before the first benchmark. The options are listed in `scripts/bench.mjs`.
 - `npm run bench:all` runs every benchmark in `docs/measurements/` and writes `bench-data/results.txt`.
 - `npm run shortcuts` asks you to press each shortcut and use the menu, and checks that every command runs exactly once. It replaces what is on the clipboard. `npm run shortcuts -- tab app` asks only for commands whose ID starts with those words.

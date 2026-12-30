@@ -4,6 +4,7 @@ import { forceParsing, syntaxTreeAvailable } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { invoke } from '@tauri-apps/api/core';
 import { CONVERT_TO } from './encodings';
+import { contents, fileText } from './editor/line-endings';
 import { isMac, type CommandRegistry } from '../shared/commands';
 import { checkShortcuts, testShortcuts } from './harness-shortcuts';
 import type { Workspace } from './state/workspace.svelte';
@@ -30,6 +31,22 @@ type Scenario =
    * `copy` uses Save As.
    */
   | { kind: 'append'; files: [string]; line: string; pause: number; copy?: boolean };
+
+/** For scripts/e2e-recovery.mjs. All of them report the tabs that came back. */
+type RecoveryScenario =
+  | { kind: 'restored' }
+  /** Goes on typing until the app is stopped. If no tabs came back, it opens the files first. */
+  | { kind: 'keepTyping'; files: string[] }
+  /** Changes every file, and returns once the recovery files are up to date. */
+  | { kind: 'changeAll'; files: string[] }
+  /** Saves every text that came back, undoes the change, and saves again. */
+  | { kind: 'undoAll' }
+  /** Presses the button that comes with the message. */
+  | { kind: 'takeOffer' }
+  | { kind: 'quit' };
+
+/** The file that `changeAll` also converts. */
+const CONVERTED = 'lf.txt';
 
 const INSERTS = 200;
 
@@ -458,8 +475,87 @@ async function testTabs(): Promise<object> {
   return { long: app.workspace.tabs[1] === app.workspace.active ? view.state.doc.toString() : '' };
 }
 
-async function run(scenario: Scenario): Promise<object> {
+/** What the user would find. */
+function openTabs() {
+  const { tabs, active } = app.workspace;
+  const shown = tabs.map((tab) => ({
+    name: tab.file.name,
+    active: tab === active,
+    edited: tab.edited,
+    encoding: tab.file.encoding,
+    bom: tab.file.bom,
+    converted: tab.file.converted,
+    lineEnding: tab.lineEnding,
+    text: fileText(contents(tab === active ? editor().state : tab.state)),
+  }));
+  return { tabs: shown, message: text('.message') };
+}
+
+const append = (insert: string) => {
+  const view = editor();
+  view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });
+};
+
+/**
+ * Types numbered lines with the time, a few in each tab, until the app is stopped. The script can
+ * then see if one is missing, and how much typing was lost.
+ */
+async function keepTyping(): Promise<void> {
+  const { tabs } = openTabs();
+  let number = tabs.flatMap((tab) => tab.text.match(/^#\d+ /gm) ?? []).length;
+  for (;;) {
+    for (let i = 0; i < 20; i++, await task(20)) append(`#${number++} ${Date.now()}\n`);
+    await command('tab.next');
+  }
+}
+
+async function testRecovery(scenario: RecoveryScenario): Promise<object> {
+  const { workspace } = app;
+  const restored = openTabs();
+  switch (scenario.kind) {
+    case 'restored':
+    case 'quit':
+      return restored;
+
+    case 'keepTyping':
+      if (restored.tabs.length > 1) return restored;
+      append('new file\n');
+      for (const file of scenario.files) await openFile(file);
+      return openTabs();
+
+    case 'changeAll':
+      for (const file of scenario.files) {
+        await openFile(file);
+        if (!workspace.active.file.readOnly) append('\nchanged');
+        if (file === CONVERTED) await pick('Encoding', 'Convert to', 'UTF-16 LE with BOM');
+      }
+      await task(3000);
+      return openTabs();
+
+    case 'undoAll':
+      for (const tab of workspace.tabs) {
+        workspace.activate(tab);
+        await task();
+        if (!tab.edited) continue;
+        await save();
+        undo(editor());
+        if (tab.file.name === CONVERTED) await pick('Encoding', 'Convert to', 'UTF-8');
+        await task();
+        await save();
+      }
+      return restored;
+
+    case 'takeOffer':
+      document.querySelector<HTMLButtonElement>('footer button')?.click();
+      await task();
+      await idle();
+      return { ...restored, after: openTabs() };
+  }
+}
+
+async function run(scenario: Scenario | RecoveryScenario): Promise<object> {
   if (scenario.kind === 'startup') return {};
+  await idle(); // The app restores tabs first.
 
   if (scenario.kind === 'roundtrip') {
     // Such as a menu that could not be shown.
@@ -486,6 +582,8 @@ async function run(scenario: Scenario): Promise<object> {
   }
 
   if (scenario.kind === 'tabs') return testTabs();
+
+  if (scenario.kind !== 'open' && scenario.kind !== 'typing') return testRecovery(scenario);
 
   for (const file of scenario.files.slice(0, -1)) await openFile(file);
   const open = await openFile(scenario.files.at(-1) ?? '');
@@ -518,7 +616,10 @@ export async function runHarness(ready: number, handedOver: App): Promise<void> 
     userAgent: navigator.userAgent,
     visible: document.visibilityState === 'visible',
   };
-  const result = await run(JSON.parse(scenario) as Scenario).catch((error: unknown) => ({ error: String(error) }));
+  const parsed = JSON.parse(scenario) as Scenario | RecoveryScenario;
+  const result = await run(parsed).catch((error: unknown) => ({ error: String(error) }));
   await invoke('harness_report', { report: JSON.stringify({ ...context, ...result }) });
-  if (scenario.includes('"kind":"tabs"')) await invoke('harness_close', { quit: true });
+  if (parsed.kind === 'tabs') await invoke('harness_close', { quit: true });
+  if (parsed.kind === 'quit') await command('app.quit');
+  if (parsed.kind === 'keepTyping') await keepTyping();
 }

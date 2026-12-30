@@ -25,7 +25,7 @@ If the new contents cannot be written completely, for example because the disk i
 3. If that fails, write the original back.
 4. Remove the backup, unless the original could not be restored. The error then says where the backup is.
 
-This is not one step, so a power cut can leave a half-written file. The backup is then still there, and the app says so the next time it starts. It keeps saying so until the backup is moved or deleted. Phase 2 can offer to restore it.
+This is not one step, so a power cut can leave a half-written file. The backup is then still there, and the app says so the next time it starts. It offers to open the backup, and keeps saying so until the backup is moved or deleted.
 
 ## Temporary files
 

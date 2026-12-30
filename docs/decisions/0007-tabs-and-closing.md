@@ -29,5 +29,5 @@ On macOS, closing the window hides it and the app keeps running. A click on the 
 
 ## Not covered
 
-- **Shutting down Windows, a crash or a power cut** loses unsaved text. Session recovery in Phase 2 solves this.
+- **Shutting down Windows, a crash or a power cut** ends the app without asking. The next start brings the unsaved text back: see decision 0009.
 - **A page that stops responding while something is unsaved** keeps the window open. The user has to end the app in Task Manager or with Force Quit.

@@ -1,10 +1,19 @@
 //! Closing the window and quitting. Only the page knows what is unsaved, so it gets to ask first.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use tauri::{AppHandle, Manager, State, WebviewWindow, Window, WindowEvent, menu::MenuEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
-use crate::shared::menu;
+#[cfg(windows)]
+use crate::shared::page_crash_windows::{self, Crash};
+use crate::{session::Session, shared::menu};
 
 /// What the close button runs. On macOS, an app stays open without a window.
 const CLOSE: &str = if cfg!(target_os = "macos") { "window.close" } else { "app.quit" };
@@ -83,9 +92,61 @@ pub fn close_window(window: WebviewWindow) -> Result<(), String> {
 }
 
 /// The page has asked about everything unsaved.
-#[tauri::command]
-pub fn quit(app: AppHandle) {
+#[tauri::command(async)]
+pub fn quit(app: AppHandle, session: State<'_, Session>) {
+    session.clear();
     app.exit(0);
+}
+
+/// For when Quillrack is started while it is running already.
+#[cfg(windows)]
+pub fn bring_to_front(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let _ = window.unminimize().and_then(|()| window.show()).and_then(|()| window.set_focus());
+}
+
+/// When the page stopped working lately.
+#[derive(Default)]
+pub struct Crashes(Mutex<Vec<Instant>>);
+
+/// For a page that stopped working. It starts again and brings back the tabs. Gives up if that does
+/// not help, because then it is probably one of the tabs that makes it stop.
+pub fn reload(app: &AppHandle) {
+    const LATELY: Duration = Duration::from_secs(60);
+    const LIMIT: usize = 3;
+
+    let crashes = app.state::<Crashes>();
+    let mut crashes = crashes.0.lock().unwrap_or_else(PoisonError::into_inner);
+    crashes.retain(|crash| crash.elapsed() < LATELY);
+    crashes.push(Instant::now());
+    let reload = || app.get_webview_window("main").is_some_and(|window| window.reload().is_ok());
+    if crashes.len() > LIMIT || !reload() {
+        give_up(app);
+    }
+}
+
+fn give_up(app: &AppHandle) {
+    let quitting = app.clone();
+    app.dialog()
+        .message("The window stopped working, so Quillrack has to close. Your unsaved text is kept.")
+        .title("Quillrack")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| quitting.exit(1));
+}
+
+/// Tauri has no event on Windows for a page that stopped working, so this asks WebView2.
+#[cfg(windows)]
+pub fn watch_page(window: &WebviewWindow) -> tauri::Result<()> {
+    let app = window.app_handle().clone();
+    window.with_webview(move |webview| {
+        let watching = page_crash_windows::watch(&webview.controller(), move |crash| match crash {
+            Crash::Page => reload(&app),
+            Crash::Browser => give_up(&app),
+        });
+        if let Err(error) = watching {
+            eprintln!("Quillrack will not notice if the page stops working: {error}");
+        }
+    })
 }
 
 #[tauri::command]
