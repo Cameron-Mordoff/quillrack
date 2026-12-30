@@ -50,9 +50,9 @@ export async function inFolder(files, test) {
  * Starts the app, runs the steps, and waits until it ends by itself. The app cancels every question
  * that has no answer here, and then it does not end. `meanwhile` runs once `SIGNAL` is reached.
  */
-export async function session(dir, steps, { pick, answers, meanwhile, seconds } = {}) {
+export async function session(dir, steps, { pick, answers, saveAs, meanwhile, seconds } = {}) {
   let done = false;
-  const running = launch(dir, { kind: 'session', steps, pick: pick ?? ['signal'], answers });
+  const running = launch(dir, { kind: 'session', steps, pick: pick ?? ['signal'], answers, saveAs });
   const watching = (async () => {
     while (meanwhile && !done && readFileSync(join(dir, 'pick'), 'utf8')) await sleep(20);
     if (!done) meanwhile?.();

@@ -2,6 +2,7 @@ import { redo, selectAll, undo } from '@codemirror/commands';
 import type { Command, CommandRegistry, MenuEntry, NativeItem } from '../../shared/commands';
 import { editTextField } from '../../shared/text-field';
 import { CONVERT_TO, REOPEN_WITH } from '../encodings';
+import { COMMON, LANGUAGES, PLAIN, type Language } from '../languages/list';
 import type { Search } from '../search/search.svelte';
 import type { Settings } from '../settings/settings.svelte';
 import { LINE_ENDINGS, type Workspace } from '../state/workspace.svelte';
@@ -126,8 +127,25 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
     { id: 'notice.dismiss', title: 'Dismiss', run: () => workspace.dismiss() },
 
     { id: 'help.licenses', title: 'Third-Party Licenses', run: () => void workspace.showLicenses() },
+
+    { id: 'language.automatic', title: 'Language: Automatic', label: 'Automatic', run: () => workspace.chooseLanguage() },
+    ...[PLAIN, ...LANGUAGES].map((language) => ({
+      id: languageCommand(language),
+      title: `Language: ${language.name}`,
+      label: language.name,
+      run: () => workspace.chooseLanguage(language),
+    })),
   ];
 }
+
+const languageCommand = ({ id }: Language) => `language.${id}`;
+
+/** The IDs of the commands that pick a language. All of them would be too many for one list. */
+export const LANGUAGE_CHOICES = {
+  usual: ['language.automatic', languageCommand(PLAIN)],
+  common: COMMON.map(languageCommand),
+  more: LANGUAGES.filter((language) => !COMMON.includes(language)).map(languageCommand),
+};
 
 export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[] {
   const separator: MenuEntry = { kind: 'separator' };
@@ -171,7 +189,17 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     command('edit.selectAll'),
     ...(mac ? [separator, submenu('Find', find)] : []),
   ]);
+  const byLetter = Map.groupBy(LANGUAGE_CHOICES.more, (id) => (commands.get(id).label ?? '').charAt(0).toUpperCase());
+  const language = submenu('Language', [
+    ...LANGUAGE_CHOICES.usual.map(command),
+    separator,
+    ...LANGUAGE_CHOICES.common.map(command),
+    separator,
+    submenu('More', [...byLetter].map(([letter, ids]) => submenu(letter, ids.map(command)))),
+  ]);
   const format = submenu('F&ormat', [
+    language,
+    separator,
     group('Reopen with Encoding', 'encoding.reopen'),
     group('Convert to Encoding', 'encoding.convert'),
     separator,

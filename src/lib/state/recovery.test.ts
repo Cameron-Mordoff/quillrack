@@ -50,7 +50,7 @@ class App {
   type(id: number, insert: string): void {
     const state = (this.#states.get(id) ?? EMPTY).update({ changes: { from: 0, insert } }).state;
     this.#states.set(id, state);
-    const tab = { id, edited: true, contents: contents(state), pinned: false, place: PLACE };
+    const tab = { id, edited: true, contents: contents(state), pinned: false, place: PLACE, language: null };
     this.tabs = [...this.tabs.filter((tab) => tab.id !== id), tab];
     this.recovery.typed();
   }

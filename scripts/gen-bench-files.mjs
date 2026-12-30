@@ -1,6 +1,8 @@
 // Writes the benchmark files to bench-data/. The content is the same on every machine.
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CODE } from './bench-code.mjs';
 
 const MB = 1024 * 1024;
 export const dataDir = fileURLToPath(new URL('../bench-data/', import.meta.url));
@@ -31,8 +33,22 @@ function build(size, format, separator) {
   return parts.join('') + (separator.endsWith('\n') ? '\n]\n' : ']');
 }
 
-mkdirSync(dataDir, { recursive: true });
+function buildCode(size, format) {
+  seed = 1;
+  const parts = [];
+  for (let id = 1, length = 0; length < size; id++) {
+    const part = format(id, record(id));
+    parts.push(part);
+    length += part.length;
+  }
+  return parts.join('');
+}
+
+mkdirSync(join(dataDir, 'code'), { recursive: true });
 const pretty = (value) => JSON.stringify(value, null, 2);
 for (const size of [2, 5, 10, 50, 100]) writeFileSync(`${dataDir}json-${size}mb.json`, build(size * MB, pretty, ',\n'));
 writeFileSync(`${dataDir}one-line-10mb.json`, build(10 * MB, JSON.stringify, ','));
-console.log(`Wrote 6 files to ${dataDir}`);
+// Just below the limit for colors.
+for (const [name, format] of Object.entries(CODE)) writeFileSync(join(dataDir, 'code', name), buildCode(1.99 * MB, format));
+writeFileSync(join(dataDir, 'code/code.json'), build(1.99 * MB, pretty, ',\n'));
+console.log(`Wrote the files to ${dataDir}`);

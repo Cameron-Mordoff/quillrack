@@ -1,6 +1,6 @@
 /** Runs one benchmark or test scenario inside the real app. Only in builds made with `--mode harness`. */
 import { undo } from '@codemirror/commands';
-import { forceParsing, syntaxTreeAvailable } from '@codemirror/language';
+import { forceParsing, language, syntaxTreeAvailable } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { invoke } from '@tauri-apps/api/core';
 import { CONVERT_TO } from './encodings';
@@ -20,6 +20,8 @@ type Scenario =
    * `parseAhead` finishes parsing the whole file before typing starts.
    */
   | { kind: 'typing'; files: [string]; pace: number; parseAhead: boolean }
+  /** Types at the end of every file, at once and then again after a pause, in which the parser catches up. */
+  | { kind: 'languages'; files: string[] }
   /** Another program adds a line to an open file, a few times. */
   | { kind: 'reload'; files: [string] }
   /** Searches, types with the search bar open, replaces everything and undoes that. */
@@ -72,6 +74,10 @@ type Step =
   | { field: string; press: string; shift?: boolean; ctrl?: boolean; times?: number }
   /** Changes a field in the settings, as the user does. */
   | { set: string; to: string | number | boolean }
+  /** Picks a language in the status bar. */
+  | { choose: string }
+  /** Picks every language, one after the other. Fails if one of them does not load. */
+  | { everyLanguage: true }
   /** Presses a key where the focus is. `code` is what the browser calls the key code. */
   | { key: string; code: number; ctrl?: boolean; shift?: boolean }
   /** Selects a part of the text, as offsets. */
@@ -90,7 +96,7 @@ type Step =
   /** The system closes the window. `hang` keeps the page busy forever, so it cannot answer. */
   | { close: 'normal' | 'hang' };
 
-type Place = 'text' | 'notice' | 'message' | 'bar';
+type Place = 'text' | 'notice' | 'message' | 'bar' | 'language';
 
 type WindowPlace = [number, number, number, number, boolean];
 
@@ -136,7 +142,17 @@ function expectTab(name: string | undefined, edited = false): void {
   if (shown !== expected) throw new Error(`Expected the tab ${expected}, got ${shown}. ${text('.message')}`);
 }
 
-const idle = () => until(() => !app.workspace.busy && !app.workspace.active.loading, 'the app to be idle');
+/** Every language is loaded when it is first used. */
+const hasColors = () => {
+  const { description } = app.workspace.active.colors;
+  const shown = editor().state.facet(language);
+  return description ? shown !== null && shown === description.support?.language : shown === null;
+};
+
+async function idle(): Promise<void> {
+  await until(() => !app.workspace.busy && !app.workspace.active.loading, 'the app to be idle');
+  await until(hasColors, `the colors of ${app.workspace.active.colors.name}`);
+}
 
 /**
  * Runs a command the way the native menu does. Waits for the page to update, or the message from
@@ -194,14 +210,14 @@ async function save(expected = 'Saved'): Promise<number> {
   return performance.now() - start;
 }
 
-async function typeAt(view: EditorView, position: number, pace: number) {
+async function typeAt(view: EditorView, position: number, pace: number, inserts = INSERTS) {
   view.dispatch({ selection: { anchor: position }, scrollIntoView: true });
   for (let i = 0; i < 10; i++) await painted();
 
   const update: number[] = [];
   const work: number[] = [];
   const toNextFrame: number[] = [];
-  for (let i = 0; i < INSERTS; i++) {
+  for (let i = 0; i < inserts; i++) {
     // Frame callbacks run in the order they were requested: ours, CodeMirror's, ours.
     const frameStart = frame();
     const start = performance.now();
@@ -264,6 +280,17 @@ async function pick(name: string, group: string, label: string, meanwhile = () =
   await task();
   await idle();
   return true;
+}
+
+/** Picks from the list of languages. It has choices without a group. */
+async function chooseLanguage(name: string): Promise<void> {
+  const list = document.querySelector<HTMLSelectElement>('select[aria-label="Language"]');
+  const option = [...(list?.options ?? [])].find(({ label, hidden }) => label === name && !hidden);
+  if (!list || !option) throw new Error(`The language ${name} is not offered`);
+  list.value = option.value;
+  list.dispatchEvent(new Event('change', { bubbles: true }));
+  await task();
+  await idle();
 }
 
 /** Saves the file as UTF-16 and then in its own encoding again. */
@@ -565,6 +592,9 @@ function look() {
     hidden: document.visibilityState === 'hidden',
     isInText: editor().hasFocus,
     lineEnding: workspace.active.lineEnding,
+    language: shown('Language'),
+    colors: state.facet(language) ? workspace.active.colors.id : '',
+    isColored: document.querySelector('.cm-line span[class]') !== null,
     bom: workspace.active.file.bom,
     settings: lookAtSettings(),
   };
@@ -802,6 +832,17 @@ async function sessionStep(step: Step): Promise<object> {
     editor().dispatch({ selection: { anchor, head } });
   }
   if ('typeFor' in step) return typeFor(step.typeFor);
+  if ('choose' in step) await chooseLanguage(step.choose);
+  if ('everyLanguage' in step) {
+    const choices = app.commands.group('language').map(({ id, label }) => ({ id, label }));
+    for (const { id, label } of choices) {
+      await command(id);
+      await idle();
+      const now = shown('Language');
+      if (id !== 'language.automatic' && now !== label) throw new Error(`The status bar shows ${now}, not ${label}`);
+    }
+    return { languages: choices.length };
+  }
   if ('cursor' in step) {
     const view = editor();
     const start = (line: number) => view.state.doc.line(line).from;
@@ -908,6 +949,23 @@ async function run(scenario: Scenario | RecoveryScenario): Promise<object> {
   if (scenario.kind === 'reload') return measureReload(scenario.files[0]);
   if (scenario.kind === 'search') return measureSearch(scenario.files[0]);
 
+  if (scenario.kind === 'languages') {
+    const results: Record<string, object> = {};
+    for (const file of scenario.files) {
+      await openFile(file);
+      const view = editor();
+      const first = await typeAt(view, view.state.doc.length, 0, 50);
+      const paused = performance.now();
+      const isParsed = () => syntaxTreeAvailable(view.state, view.state.doc.length);
+      while (!isParsed() && performance.now() - paused < 5000) await task(20);
+      const pause = performance.now() - paused;
+      const then = await typeAt(view, view.state.doc.length, 0, 100);
+      results[file] = { language: shown('Language'), first: first.work, pause, then: then.work };
+      while (app.workspace.active.edited) await command('edit.undo');
+    }
+    return results;
+  }
+
   if (scenario.kind !== 'open' && scenario.kind !== 'typing') return testRecovery(scenario);
 
   for (const file of scenario.files.slice(0, -1)) await openFile(file);
@@ -921,6 +979,8 @@ async function run(scenario: Scenario | RecoveryScenario): Promise<object> {
     return { open, scrollToEnd, save: await save() };
   }
 
+  // A long text has colors only if the user picks the language.
+  if (app.workspace.active.isTooLong) await chooseLanguage(app.workspace.active.language.name);
   const { doc } = view.state;
   return {
     parseAhead: scenario.parseAhead ? await parseAhead(view) : undefined,

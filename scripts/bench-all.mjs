@@ -9,7 +9,6 @@ import { root } from './harness.mjs';
 const scenarios = [
   'startup',
   'session json-10mb.json --plain --tabs=20',
-  'open json-10mb.json',
   'open json-10mb.json --plain',
   'open one-line-10mb.json',
   'open json-50mb.json --plain',
@@ -18,6 +17,7 @@ const scenarios = [
   'reload json-100mb.json --plain',
   'search json-10mb.json --plain',
   'search json-100mb.json --plain',
+  'languages',
   'typing json-2mb.json',
   'typing json-5mb.json',
   'typing json-10mb.json',
@@ -32,7 +32,7 @@ const script = (name, args = []) =>
   spawnSync(process.execPath, [join(root, 'scripts', name), ...args], { encoding: 'utf8' });
 
 const data = join(root, 'bench-data');
-if (!existsSync(join(data, 'one-line-10mb.json'))) script('gen-bench-files.mjs');
+if (!existsSync(join(data, 'code'))) script('gen-bench-files.mjs');
 mkdirSync(data, { recursive: true });
 
 const results = [];

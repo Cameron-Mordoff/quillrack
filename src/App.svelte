@@ -28,7 +28,7 @@
   $effect(() => void setUnsaved(workspace.unsaved, !settings.values.keepUnsavedText));
   $effect(() => {
     // Everything that the session holds, apart from the text itself and the place in it.
-    for (const tab of workspace.tabs) void [tab.file, tab.edited, tab.pinned, tab === workspace.active];
+    for (const tab of workspace.tabs) void [tab.file, tab.edited, tab.pinned, tab.chosen, tab === workspace.active];
     workspace.recovery.tabsChanged();
   });
 </script>

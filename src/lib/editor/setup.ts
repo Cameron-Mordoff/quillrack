@@ -1,6 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentLess, insertTab } from '@codemirror/commands';
-import { json } from '@codemirror/lang-json';
-import { indentUnit, syntaxHighlighting } from '@codemirror/language';
+import { indentUnit, language, syntaxHighlighting, type Language } from '@codemirror/language';
 import { Compartment, countColumn, EditorSelection, EditorState, type Extension, type StateEffect } from '@codemirror/state';
 import {
   drawSelection,
@@ -43,49 +42,28 @@ export function editorExtensions(): Extension {
   ];
 }
 
-const MB = 1024 * 1024;
-/**
- * Above this, typing near the end of a file gets slow: see docs/measurements/phase-0.md.
- * The harness build goes higher, so that cost can be measured again.
- */
-const HIGHLIGHT_LIMIT = import.meta.env.MODE === 'harness' ? 20 * MB : 2 * MB;
-
-/** JSON only for now, enough to measure what highlighting costs. Real detection comes in Phase 2. */
-const isJson = (name: string) => name.toLowerCase().endsWith('.json');
-
-export function highlighting(name: string, size: number): Extension {
-  if (!isJson(name) || size > HIGHLIGHT_LIMIT) return [];
-  return [json(), syntaxHighlighting(highlightStyle)];
-}
-
-/** What to call the language of a file. */
-export function languageOf(name: string, size: number): string {
-  if (!isJson(name)) return 'Plain text';
-  return size > HIGHLIGHT_LIMIT ? 'JSON (large file, no colors)' : 'JSON';
-}
-
 /** The nonce Tauri put on the inline style tag in index.html. Empty under the Vite dev server. */
 function cspNonce(): Extension {
   const nonce = document.querySelector<HTMLStyleElement>('#csp-nonce')?.nonce;
   return nonce ? EditorView.cspNonce.of(nonce) : [];
 }
 
-/** What an editor has to know about the file it shows. */
-export interface FileKind {
-  name: string;
-  size: number;
-  /** Why the file can't be edited, or null if it can. */
-  readOnly: string | null;
+/** Another program can turn a file into one that can't be edited, and back. */
+const readOnlyPart = new Compartment();
+
+export const changeReadOnly = (readOnly: boolean): StateEffect<unknown> =>
+  readOnlyPart.reconfigure(EditorState.readOnly.of(readOnly));
+
+const colorPart = new Compartment();
+
+/**
+ * Shows a text in the colors of a language, or without any. Undefined if it is like that already.
+ * This takes only the colors from CodeMirror's languages, and not what they do while someone types.
+ */
+export function changeColors(state: EditorState, to: Language | undefined): StateEffect<unknown> | undefined {
+  if (state.facet(language) === (to ?? null)) return undefined;
+  return colorPart.reconfigure(to ? [to, syntaxHighlighting(highlightStyle)] : []);
 }
-
-/** The part of a state that depends on the file, which another program can change at any time. */
-const fileKind = new Compartment();
-const extensionsFor = ({ name, size, readOnly }: FileKind): Extension => [
-  highlighting(name, size),
-  EditorState.readOnly.of(readOnly !== null),
-];
-
-export const changeFileKind = (file: FileKind): StateEffect<unknown> => fileKind.reconfigure(extensionsFor(file));
 
 export interface Preferences {
   /** One or more fonts, separated by commas. Empty for the usual ones. */
@@ -143,18 +121,15 @@ export const changePreferences = (extension: Extension): StateEffect<unknown> =>
 export interface EditorOptions {
   /** A whole file, and how Rust says that its lines end. Or what another state had. */
   text?: { doc: string; ending: LineEnding } | Contents;
-  file?: FileKind;
+  readOnly?: boolean;
   extensions?: Extension;
   /** What `changePreferences` can replace later. */
   preferences?: Extension;
 }
 
-/** For a tab without a file, or whose text is not there yet. */
-const NO_FILE: FileKind = { name: '', size: 0, readOnly: null };
-
 /** A new state per file, so undo can never bring back text from the previous one. */
 export function createState(options: EditorOptions = {}): EditorState {
-  const { text = { doc: '', ending: 'lf' }, file = NO_FILE, extensions = [], preferences = [] } = options;
+  const { text = { doc: '', ending: 'lf' }, readOnly = false, extensions = [], preferences = [] } = options;
   const endings = 'endings' in text ? text.endings : readEndings(text.doc, text.ending);
   return EditorState.create({
     doc: text.doc,
@@ -163,7 +138,8 @@ export function createState(options: EditorOptions = {}): EditorState {
       adjustable.of(preferences),
       trackLineEndings(endings),
       editorExtensions(),
-      fileKind.of(extensionsFor(file)),
+      readOnlyPart.of(EditorState.readOnly.of(readOnly)),
+      colorPart.of([]),
       cspNonce(),
     ],
   });

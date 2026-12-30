@@ -1,4 +1,4 @@
-import type { EditorState, Extension, StateEffect } from '@codemirror/state';
+import type { EditorState, Extension, StateEffect, Text } from '@codemirror/state';
 import { EditorView, type Command as EditorCommand } from '@codemirror/view';
 import { isMac } from '../../shared/commands';
 import { isInTextField } from '../../shared/text-field';
@@ -13,7 +13,7 @@ import {
 } from '../editor/line-endings';
 import { positionOf } from '../editor/position';
 import { replaceText } from '../editor/replace';
-import { changeFileKind, changePreferences, createState, languageOf, preferences } from '../editor/setup';
+import { changeColors, changePreferences, changeReadOnly, createState, preferences } from '../editor/setup';
 import { decode, encode } from '../editor/text';
 import { encodingLabel } from '../encodings';
 import type { Settings } from '../settings/settings.svelte';
@@ -49,6 +49,7 @@ import {
   type Place,
   type Start,
 } from '../ipc';
+import { COLOR_LIMIT, type Language } from '../languages/list';
 import { DiskWatch } from './disk-watch';
 import { untitledName } from './names';
 import { Recovery } from './recovery';
@@ -107,6 +108,7 @@ export class Workspace {
         contents: tab.isWaiting ? null : contents(this.#stateOf(tab)),
         pinned: tab.pinned,
         place: this.#placeOf(tab),
+        language: tab.chosen?.id ?? null,
       })),
       active: this.active.file.id,
     }),
@@ -192,7 +194,12 @@ export class Workspace {
       if (selectionSet) this.recovery.moved();
       const [before, now] = [contents(startState), contents(state)];
       if (now.doc === before.doc && now.endings === before.endings) return;
-      this.active.changed(now);
+      const { active } = this;
+      const { colors } = active;
+      active.changed(now);
+      if (isBlank(before.doc) !== isBlank(now.doc)) this.#findLanguage(active, now.doc);
+      // An update has to end before the next one.
+      if (active.colors !== colors) queueMicrotask(() => this.#color(active));
       this.recovery.typed();
     });
   }
@@ -200,7 +207,7 @@ export class Workspace {
   #createState(file: DocumentInfo, text: string | Contents): EditorState {
     return createState({
       text: typeof text === 'string' ? { doc: text, ending: file.lineEnding ?? 'lf' } : text,
-      file,
+      readOnly: file.readOnly !== null,
       extensions: this.#extensions,
       preferences: this.#preferences,
     });
@@ -208,8 +215,7 @@ export class Workspace {
 
   /** Shown while a tab loads. Nothing can be typed in it, and nothing of it is ever saved. */
   #standIn(text?: Contents): EditorState {
-    const file = { name: '', size: 0, readOnly: 'it is loading' };
-    return createState({ text, file, extensions: this.#extensions, preferences: this.#preferences });
+    return createState({ text, readOnly: true, extensions: this.#extensions, preferences: this.#preferences });
   }
 
   #stateOf(tab: Tab): EditorState {
@@ -226,8 +232,49 @@ export class Workspace {
   #setState(tab: Tab, state: EditorState): void {
     tab.state = state;
     if (tab !== this.active) return;
-    this.#view.setState(state);
+    const effects = this.#colorsFor(tab, state);
+    this.#view.setState(effects ? state.update({ effects }).state : state);
     this.position = positionOf(state);
+  }
+
+  /** What gives a text the colors of its language. Undefined if it has them, or while they load. */
+  #colorsFor(tab: Tab, state: EditorState): StateEffect<unknown> | undefined {
+    const { name, description } = tab.colors;
+    if (!description || description.support) return changeColors(state, description?.support?.language);
+    description.load().then(
+      () => this.#color(tab),
+      () => this.#mention(`The colors for ${name} could not be loaded.`),
+    );
+    return undefined;
+  }
+
+  /** Other tabs get their colors when they are shown. */
+  #color(tab: Tab): void {
+    if (tab !== this.active) return;
+    const effects = this.#colorsFor(tab, this.#view.state);
+    if (effects) this.#view.dispatch({ effects });
+  }
+
+  /** Forgets what was found before. */
+  #findLanguage(tab: Tab, doc: Text): void {
+    tab.detected = undefined;
+    tab.findLanguage(doc);
+  }
+
+  /** Without a language, it is found out again. */
+  chooseLanguage(language?: Language): void {
+    const { active } = this;
+    active.chosen = language;
+    if (!language) this.#findLanguage(active, this.#view.state.doc);
+    this.#color(active);
+    if (!this.busy) {
+      this.#clearMessage();
+      if (active.isTooLong) this.message = `This text is too long to show it in the colors of ${active.language.name}.`;
+      else if (language?.description && active.length > COLOR_LIMIT) {
+        this.message = 'This text is long, so typing may be slow with colors. Choose Plain text to turn them off.';
+      }
+    }
+    this.#view.focus();
   }
 
   /** For commands that CodeMirror already has, such as undo. */
@@ -470,6 +517,7 @@ export class Workspace {
     tab.file = file;
     tab.isWaiting = false;
     tab.changed(contents(tab.state));
+    tab.findLanguage(state.doc);
     if (draft !== null) this.recovery.loaded(file.id, contents(tab.state));
     if (tab === this.active) this.#display(tab);
   }
@@ -575,10 +623,7 @@ export class Workspace {
     const place = this.#placeOf(tab);
     let state = this.#stateOf(tab);
     const effects: StateEffect<unknown>[] = [];
-    const isOtherKind =
-      languageOf(file.name, file.size) !== languageOf(tab.file.name, tab.file.size) ||
-      (file.readOnly !== null) !== state.readOnly;
-    if (isOtherKind) effects.push(changeFileKind(file));
+    if ((file.readOnly !== null) !== state.readOnly) effects.push(changeReadOnly(file.readOnly !== null));
 
     const { spec, isSame, move, from, replaced } = replaceText(state, text, file.lineEnding ?? 'lf');
     tab.replaced += replaced;
@@ -601,6 +646,8 @@ export class Workspace {
     }
     tab.saved = contents(this.#stateOf(tab));
     tab.changed(tab.saved);
+    tab.findLanguage(tab.saved.doc);
+    this.#color(tab);
   }
 
   /** For the user's choice in the bar above the text. */
@@ -739,10 +786,11 @@ export class Workspace {
       try {
         const info = await reopenDocumentAs(tab.file.id, encoding);
         const state = this.#createState(info, await readText(info));
-        this.#setState(tab, state);
         tab.saved = contents(state);
         tab.changed(tab.saved);
         this.#settled(tab, info);
+        tab.findLanguage(state.doc);
+        this.#setState(tab, state);
       } catch (error) {
         this.#setState(tab, before);
         throw error;
@@ -816,14 +864,22 @@ export class Workspace {
   }
 
   #markSaved(tab: Tab, current: Contents, info: DocumentInfo): void {
+    const isNewName = info.name !== tab.file.name;
     tab.saved = current;
     this.#settled(tab, info);
+    if (isNewName || !tab.detected) {
+      tab.findLanguage(current.doc);
+      this.#color(tab);
+    }
     // It may be the file with the settings.
     void this.#settings.check();
     // Typing may have continued during the save.
     tab.changed(contents(this.#stateOf(tab)));
   }
 }
+
+/** Nothing that says what it is. */
+const isBlank = (doc: Text) => doc.length < 1000 && !/\S/.test(doc.toString());
 
 async function readText(info: DocumentInfo): Promise<string> {
   const bytes = await readDocument(info.id);

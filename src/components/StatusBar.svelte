@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { LANGUAGE_CHOICES } from '../lib/commands/commands';
   import { describePosition } from '../lib/editor/position';
   import { encodingLabel } from '../lib/encodings';
   import { LINE_ENDINGS, type Workspace } from '../lib/state/workspace.svelte';
-  import { isMac, type CommandRegistry } from '../shared/commands';
+  import { isMac, type Command, type CommandRegistry } from '../shared/commands';
 
   const { workspace, commands }: { workspace: Workspace; commands: CommandRegistry } = $props();
   const tab = $derived(workspace.active);
@@ -25,12 +26,14 @@
   }
 </script>
 
+{#snippet options(list: Command[])}
+  {#each list as { id, title, label } (id)}
+    <option value={id}>{label ?? title}</option>
+  {/each}
+{/snippet}
+
 {#snippet choices(label: string, group: string, disabled: boolean)}
-  <optgroup {label} {disabled}>
-    {#each commands.group(group) as { id, title, label } (id)}
-      <option value={id}>{label ?? title}</option>
-    {/each}
-  </optgroup>
+  <optgroup {label} {disabled}>{@render options(commands.group(group))}</optgroup>
 {/snippet}
 
 <footer>
@@ -65,7 +68,12 @@
       {@render choices('Convert to', 'lineEnding', false)}
     </select>
   {/if}
-  <span class="language">{tab.language}</span>
+  <select aria-label="Language" value="" onchange={pick} onkeydown={openFirst}>
+    <option value="" hidden>{tab.language.name}{tab.isTooLong ? ' (large file, no colors)' : ''}</option>
+    {@render options(LANGUAGE_CHOICES.usual.map((id) => commands.get(id)))}
+    <optgroup label="Common">{@render options(LANGUAGE_CHOICES.common.map((id) => commands.get(id)))}</optgroup>
+    <optgroup label="More">{@render options(LANGUAGE_CHOICES.more.map((id) => commands.get(id)))}</optgroup>
+  </select>
 </footer>
 
 <style>
