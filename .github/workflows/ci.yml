@@ -3,9 +3,11 @@ name: CI
 on:
   pull_request:
     paths-ignore: ['docs/**', '**.md']
+  # Every change was tested in its pull request. This only refreshes the build cache, because pull
+  # requests cannot use each other's. The cache depends on these files.
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**.md']
+    paths: [rust-toolchain.toml, src-tauri/Cargo.lock]
   workflow_dispatch:
   # release.yml runs it before a release.
   workflow_call:
