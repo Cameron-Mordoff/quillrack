@@ -1,6 +1,6 @@
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState, Text } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
-import { describePosition, positionOf } from './position';
+import { describePosition, goalOf, positionOf } from './position';
 
 const position = (doc: string, ...ranges: [anchor: number, head: number][]) =>
   positionOf(
@@ -33,5 +33,22 @@ describe('position', () => {
 
   it('stays quick in a very long line', () => {
     expect(position('\u{1f600}'.repeat(10_000), [20_000, 20_000]).column).toBe(20_001);
+  });
+});
+
+describe('a place that the user typed', () => {
+  const doc = Text.of(['one', '\u{1f600}xy', '']);
+  const goal = (place: string) => goalOf(doc, place);
+
+  it('is a line, or a line and a column', () => {
+    expect([goal('1'), goal(' 2 '), goal('2:1'), goal('2:2'), goal('2, 3')]).toEqual([0, 4, 4, 6, 7]);
+  });
+
+  it('can be past the end', () => {
+    expect([goal('0'), goal('3'), goal('99999999999999999999'), goal('1:0'), goal('1:99')]).toEqual([0, 9, 9, 0, 3]);
+  });
+
+  it('has to be a number', () => {
+    expect(['', 'x', '-1', '1:', ':5', '1.5', '1:2:3'].map(goal)).toEqual(Array(7).fill(null));
   });
 });

@@ -2,7 +2,7 @@
 import type { EditorView } from '@codemirror/view';
 import { isMac, type CommandRegistry, type Source } from '../shared/commands';
 
-const KEY_CODES: Record<string, number> = { Tab: 9, PageUp: 33, PageDown: 34 };
+const KEY_CODES: Record<string, number> = { Tab: 9, PageUp: 33, PageDown: 34, F3: 114 };
 const OUTSIDE = 'select[aria-label="Encoding"]';
 
 interface Step {
@@ -51,6 +51,7 @@ export function checkShortcuts(view: EditorView, commands: CommandRegistry): voi
         keyCode: KEY_CODES[name] ?? name.toUpperCase().charCodeAt(0),
         ctrlKey: parts.includes(isMac ? 'Ctrl' : 'Mod') || parts.includes('Ctrl'),
         metaKey: isMac && parts.includes('Mod'),
+        altKey: parts.includes('Alt'),
         shiftKey,
         bubbles: true,
         cancelable: true,

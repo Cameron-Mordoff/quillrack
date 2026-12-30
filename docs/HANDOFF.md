@@ -121,6 +121,7 @@ quillrack/
     lib/commands/     every command, and the menu
     lib/editor/       CodeMirror setup and extensions
     lib/languages/    detection, custom grammars
+    lib/search/       find and replace, and the worker that does the searching
     lib/tools/        pure text tools
     lib/state/        tabs, session, settings
     shared/           candidates for reuse (section 11), such as the command registry
@@ -150,7 +151,7 @@ Handle these in the design. They are expensive to add later.
    - Over 100 MB: read-only viewer that reads chunks through Rust
    - Very long lines can be slower than large files, so size alone is not a safe limit
 8. **Two regex engines.** The editor uses JavaScript regex. Rust's `regex` crate has no lookaround or backreferences. Choose an approach for folder search that supports both, and test that shared patterns match identically.
-9. **Runaway regex.** A bad pattern can freeze the window. Run whole-document searches where they can be cancelled.
+9. **Runaway regex.** A bad pattern can freeze the window. So every search runs in a worker that can be stopped: see `docs/decisions/0012-find-and-replace.md`.
 10. **YAML formatting can destroy comments.** Ship validation first. Add formatting only if comments, anchors and quoting survive.
 11. **JSON numbers.** `JSON.parse` corrupts integers above 2^53. Format by token instead of parsing and re-serializing.
 12. **The Mac App Store sandbox limits file access.** See section 9. It affects saving, session restore, folder search and the command line, so build for it from the start.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CommandRegistry, type MenuEntry } from '../../shared/commands';
+import type { Search } from '../search/search.svelte';
 import type { Workspace } from '../state/workspace.svelte';
 import { createCommands, createMenu } from './commands';
 
@@ -11,12 +12,12 @@ describe.each([
   ['macOS', true],
 ])('the menu on %s', (_name, mac) => {
   // Nothing is run here, so the commands need no real workspace.
-  const commands = new CommandRegistry(createCommands({} as Workspace, mac), mac);
+  const commands = new CommandRegistry(createCommands({} as Workspace, {} as Search, mac), mac);
   const menu = flatten(createMenu(commands, mac));
 
-  it('has every command exactly once, except those for the bar above the text', () => {
+  it('has every command exactly once, except those for the bars above the text', () => {
     const inMenu = menu.flatMap((entry) => (entry.kind === 'command' ? entry.id : []));
-    const expected = commands.all().flatMap(({ id }) => (id.startsWith('notice.') ? [] : id));
+    const expected = commands.all().flatMap(({ id }) => (/^(notice|searchBar)\./.test(id) ? [] : id));
     expect(inMenu.toSorted()).toEqual(expected.toSorted());
   });
 

@@ -35,6 +35,13 @@ describe('CommandRegistry', () => {
     expect(new CommandRegistry([command('a')]).menuEntry('a')).toEqual({ kind: 'command', id: 'a', title: 'a' });
   });
 
+  it('names the shortcut in a tooltip', () => {
+    const find = command('find', { title: 'Find', key: 'Mod-Alt-f', mac: 'Ctrl-Shift-Mod-f' });
+    expect(new CommandRegistry([find], false).hint('find')).toBe('Find (Ctrl+Alt+F)');
+    expect(new CommandRegistry([find], true).hint('find')).toBe('Find (\u2303\u21e7\u2318F)');
+    expect(new CommandRegistry([command('a')]).hint('a')).toBe('a');
+  });
+
   it('translates shortcuts for native menus', () => {
     expect(accelerator('Mod-Shift-s')).toBe('CmdOrCtrl+Shift+S');
     expect(accelerator('Alt-ArrowUp')).toBe('Alt+ArrowUp');
