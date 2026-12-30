@@ -5,6 +5,7 @@ import {
   PatternError,
   replaceAll,
   replaceOne,
+  TooSlowError,
   type Change,
   type Query,
   type Scope,
@@ -21,7 +22,7 @@ export type Request =
   | { kind: 'changes'; changes: Change[] }
   | { kind: 'task'; id: number; task: Task };
 
-export type Reply = { id: number; value: unknown } | { id: number; problem: string };
+export type Reply = { id: number; value: unknown } | { id: number; problem: string } | { id: number; isTooSlow: true };
 
 let text = '';
 
@@ -50,6 +51,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       const { value, transfer } = run(task);
       self.postMessage({ id, value } satisfies Reply, { transfer });
     } catch (error) {
+      if (error instanceof TooSlowError) return self.postMessage({ id, isTooSlow: true } satisfies Reply);
       const problem = error instanceof PatternError ? error.message : `The search failed. ${String(error)}`;
       self.postMessage({ id, problem } satisfies Reply);
     }

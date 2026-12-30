@@ -41,6 +41,9 @@ export interface Change extends Scope {
 /** The message is for the user, and says what is wrong with the pattern. */
 export class PatternError extends Error {}
 
+/** The engine gave up, so there may be more matches than it found. */
+export class TooSlowError extends Error {}
+
 interface Pattern {
   regex: RegExp;
   spansLines: boolean;
@@ -113,11 +116,33 @@ function scan(text: string, pattern: Pattern, { from, to }: Scope, found: (match
   }
 }
 
+/**
+ * Chromium's engine goes on until the worker is ended. Apple's gives up after a number of steps and then
+ * says that there is no match. The newest version does that only if the pattern has a backreference.
+ */
+const CAN_GIVE_UP = !navigator.userAgent.includes('Chrome');
+
+/** The end of the text always matches here, so finding nothing shows that the engine gave up. */
+function hasGivenUp({ source, flags }: RegExp, part: string, at: number): boolean {
+  // Past the end, nothing can match.
+  if (!CAN_GIVE_UP || at > part.length) return false;
+  const orEnd = new RegExp(`(?:${source})|(?![^])`, flags);
+  orEnd.lastIndex = at;
+  return !orEnd.exec(part);
+}
+
 /** Returns false if `found` did. */
 function scanPart(part: string, regex: RegExp, at: number, found: (match: RegExpExecArray) => boolean): boolean {
   let lastEnd = -1;
   regex.lastIndex = at;
-  for (let match = regex.exec(part); match; match = regex.exec(part)) {
+  for (;;) {
+    const from = regex.lastIndex;
+    const match = regex.exec(part);
+    if (!match) {
+      // Time says nothing: an engine can remember that it gave up, and answer at once.
+      if (hasGivenUp(regex, part, from)) throw new TooSlowError();
+      return true;
+    }
     const { index } = match;
     const end = index + match[0].length;
     const isEmpty = end === index;
@@ -133,7 +158,6 @@ function scanPart(part: string, regex: RegExp, at: number, found: (match: RegExp
     // An empty match does not move on by itself. At the end of the part, this ends the search.
     if (isEmpty) regex.lastIndex = end + (isInsideCharacter(part, end + 1) ? 2 : 1);
   }
-  return true;
 }
 
 /** Numbers in a typed array that grows, because an array of this size takes several times the memory. */

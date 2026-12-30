@@ -1,5 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { applyChanges, compile, escapePattern, findAll, PatternError, replaceAll, replaceOne, type Query } from './engine';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  applyChanges,
+  compile,
+  escapePattern,
+  findAll,
+  PatternError,
+  replaceAll,
+  replaceOne,
+  TooSlowError,
+  type Query,
+} from './engine';
 
 const literal = (text: string, options: Partial<Query> = {}): Query => ({
   text,
@@ -205,4 +215,29 @@ it('applies changes to the text', () => {
     { from: 6, to: 6, insert: '<' },
   ];
   expect(applyChanges('abcdef', changes)).toBe('>adef<');
+});
+
+describe('an engine that gives up', () => {
+  afterEach(() => void vi.restoreAllMocks());
+
+  it('is not believed when it says that there is no match', () => {
+    vi.spyOn(RegExp.prototype, 'exec').mockReturnValue(null);
+    expect(() => found('aab', regex('^(a*)*\\1c$|b$'))).toThrow(TooSlowError);
+    expect(() => replaceAll('aab', regex('(a)\\1|b'), '$1', all('aab'), 10)).toThrow(TooSlowError);
+    expect(() => replaceOne('aab', regex('b'), '', all('aab'), { from: 2, to: 3 })).toThrow(TooSlowError);
+  });
+
+  it('is not suspected when there really is none', () => {
+    expect(found('one\ntwo\n', regex('three'))).toEqual([]);
+    expect(found('', regex('x'))).toEqual([]);
+    expect(found('aa b', regex('(b)\\1'))).toEqual([]);
+    expect(found('aa b', literal('c', { wholeWord: true }))).toEqual([]);
+    // These also match at the very end, so the last search starts behind it.
+    expect(places('ab\ncd', regex('$'))).toEqual([2, 2, 5, 5]);
+    expect(places('ab', regex('x*'))).toEqual([0, 0, 1, 1, 2, 2]);
+    expect(places('a\n', regex('\\n|$'))).toEqual([1, 2]);
+    // Without the `u` flag, and with an emoji at the end.
+    expect(found('{"a"} \u{1f600}', regex('{"b"'))).toEqual([]);
+    expect(replaced('a a\nb', regex('(a)'), '$1$1')).toBe('aa aa\nb');
+  });
 });
