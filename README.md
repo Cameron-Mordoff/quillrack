@@ -147,6 +147,7 @@ The interface runs in the system's own web view through [Tauri](https://tauri.ap
 | [Project handoff](docs/HANDOFF.md) | Full specification, known traps and roadmap |
 | [Settings](docs/settings.md) | All settings, and how to change shortcuts |
 | [Playbook](docs/playbook.md) | Setup, builds, tests and mistakes to avoid |
+| [Lessons](docs/lessons.md) | What later apps can learn from this one |
 | [Decisions](docs/decisions) | Why the project is built the way it is |
 | [Measurements](docs/measurements) | Speed results and the macOS sandbox report |
 

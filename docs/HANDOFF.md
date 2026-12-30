@@ -261,8 +261,8 @@ Not in version 1.0.
 Do not build a framework up front. With one app, we would be guessing what the next one needs.
 
 1. **During Quillrack:** put likely reusable code in `shared/`. It must not import anything specific to Quillrack. Candidates: settings, theming, command registry and palette, window state, `FileAccess`, logging, error display, About window, updater, build channels.
-2. **As we go:** record repeatable steps in `docs/playbook.md`, such as setup, signing, store submission and mistakes to avoid.
-3. **After 1.0:** copy the parts that proved useful into a private `app-template` repo with CI, a starter `CLAUDE.md` and the playbook.
+2. **As we go:** record repeatable steps in `docs/playbook.md`, such as setup, signing, store submission and mistakes to avoid. Record what another app should do differently, and which parts it could take over, in `docs/lessons.md`.
+3. **After 1.0:** copy the parts that proved useful into a private `app-template` repo with CI, a starter `CLAUDE.md`, the playbook and the lessons.
 4. **With app two:** start from the template. Publish shared packages only once two apps need the same code.
 
 Never delay a Quillrack feature to make it more general.
@@ -294,7 +294,7 @@ Name check, developer accounts, pricing decision, in-app purchase, sandboxed sto
 *Exit:* approved in both stores.
 
 **Phase 6: Extract the template.**
-Build `app-template` from `shared/` and the playbook.
+Build `app-template` from `shared/`, the playbook and the lessons.
 *Exit:* a new app builds, signs and passes CI from the template within a day.
 
 ### Signing for direct download

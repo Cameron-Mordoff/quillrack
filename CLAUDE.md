@@ -65,4 +65,5 @@ Keep this list correct as scripts are added.
 - Rust commands return `Result<T, AppError>` with a message a user can act on. No `unwrap()` outside tests.
 - Code in `shared/` folders must not import anything specific to Quillrack. Do not generalize beyond what Quillrack needs today.
 - Record repeatable setup, signing and release steps in `docs/playbook.md`.
+- Record what would help with other apps in `docs/lessons.md`, in the same change that taught it. Quillrack is the first of several apps.
 - Heavy dialogs and language packs load on demand, to protect startup time.
