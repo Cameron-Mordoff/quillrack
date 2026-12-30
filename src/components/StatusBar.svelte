@@ -46,7 +46,7 @@
     disabled={workspace.busy}
   >
     <option value="" hidden>{encodingLabel(file.encoding, file.bom)}</option>
-    {@render choices('Reopen with', 'encoding.reopen', file.isNew)}
+    {@render choices('Reopen with', 'encoding.reopen', file.folder === null)}
     {@render choices('Convert to', 'encoding.convert', file.readOnly !== null)}
   </select>
   {#if file.lineEnding}

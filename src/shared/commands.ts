@@ -32,7 +32,7 @@ export type MenuEntry =
   | { kind: 'native'; item: NativeItem; title?: string }
   | { kind: 'separator' }
   /** `&` marks the letter that opens it with Alt on Windows. `role` tells macOS what the menu is. */
-  | { kind: 'submenu'; title: string; items: MenuEntry[]; role?: 'window' };
+  | { kind: 'submenu'; title: string; items: MenuEntry[]; role?: 'window' | 'help' };
 
 /** Mirrors NativeItem in src-tauri/src/shared/menu.rs. */
 export type NativeItem =

@@ -50,6 +50,8 @@ export function createCommands(workspace: Workspace, mac: boolean): Command[] {
       label: LINE_ENDINGS[ending],
       run: () => void workspace.convertLineEndings(ending),
     })),
+
+    { id: 'help.licenses', title: 'Third-Party Licenses', run: () => void workspace.showLicenses() },
   ];
 }
 
@@ -96,7 +98,11 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     command('tab.moveRight'),
     command('tab.moveLeft'),
   ];
-  if (!mac) return [file, edit, format, submenu('&View', tabs), submenu('&Help', [native('about')])];
+  const licenses = command('help.licenses');
+  if (!mac) {
+    const help = submenu('&Help', [licenses, separator, native('about')]);
+    return [file, edit, format, submenu('&View', tabs), help];
+  }
 
   const app = submenu('Quillrack', [
     native('about'),
@@ -111,5 +117,13 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
   ]);
   const view = submenu('View', [native('fullscreen')]);
   const items = [native('minimize'), native('zoom'), separator, ...tabs, separator, native('bringAllToFront')];
-  return [app, file, edit, format, view, { kind: 'submenu', title: 'Window', items, role: 'window' }];
+  return [
+    app,
+    file,
+    edit,
+    format,
+    view,
+    { kind: 'submenu', title: 'Window', items, role: 'window' },
+    { kind: 'submenu', title: 'Help', items: [licenses], role: 'help' },
+  ];
 }

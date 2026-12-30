@@ -36,6 +36,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_menu,
             files::new_document,
+            files::open_licenses,
             files::open_documents,
             files::reopen_closed_document,
             files::read_document,

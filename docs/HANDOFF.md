@@ -1,6 +1,6 @@
 # Quillrack: project handoff
 
-Status: Phase 1 finished December 29, 2026, with pre-release 0.1.0. Next: plan Phase 2. Prepared December 27, 2026.
+Status: Phase 1 finished December 29, 2026, with pre-release 0.1.0. Phase 2 is in progress. Prepared December 27, 2026.
 Place this file at `docs/HANDOFF.md`. `CLAUDE.md` goes in the repo root.
 
 ## 1. What this is
@@ -240,7 +240,7 @@ Undecided. Starting suggestion: free core editor with a one-time unlock for the 
 ### Protect the right to sell
 
 - Permissive licenses only (MIT, Apache-2.0, BSD, ISC, Zlib and similar). MPL is limited to the packages named in `docs/decisions/0002-license-policy.md`; GPL, LGPL and AGPL are out. Enforce in CI with `cargo deny` and an npm license check.
-- Generate a third-party notices file for the About window.
+- Help > Third-Party Licenses shows the license texts of everything that ships. `npm run notices` writes them, and CI fails if one is missing.
 - Keep the project off employer accounts, devices, time and data.
 - Check trademarks, both stores and domains for the name before Phase 5.
 

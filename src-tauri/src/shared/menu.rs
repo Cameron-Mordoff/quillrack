@@ -7,7 +7,10 @@ use serde::Deserialize;
 use tauri::{
     AppHandle, Manager,
     ipc::Channel,
-    menu::{AboutMetadata, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID},
+    menu::{
+        AboutMetadata, HELP_SUBMENU_ID, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu,
+        WINDOW_SUBMENU_ID,
+    },
 };
 
 type Item = Box<dyn IsMenuItem<tauri::Wry>>;
@@ -47,6 +50,8 @@ pub enum NativeItem {
 pub enum Role {
     /// macOS adds the open windows to this menu.
     Window,
+    /// macOS adds a search box for menu items to this menu.
+    Help,
 }
 
 /// Gets the ID of every command that is picked in the menu.
@@ -85,10 +90,10 @@ fn build(app: &AppHandle, entry: &MenuEntry) -> tauri::Result<Item> {
         MenuEntry::Separator => Box::new(PredefinedMenuItem::separator(app)?),
         MenuEntry::Submenu { title, items, role } => {
             let items = build_all(app, items)?;
+            let with_id = |id| Submenu::with_id_and_items(app, id, title, true, &borrow(&items));
             Box::new(match role {
-                Some(Role::Window) => {
-                    Submenu::with_id_and_items(app, WINDOW_SUBMENU_ID, title, true, &borrow(&items))?
-                }
+                Some(Role::Window) => with_id(WINDOW_SUBMENU_ID)?,
+                Some(Role::Help) => with_id(HELP_SUBMENU_ID)?,
                 None => Submenu::with_items(app, title, true, &borrow(&items))?,
             })
         }

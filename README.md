@@ -142,4 +142,4 @@ The interface runs in the system's own web view through [Tauri](https://tauri.ap
 
 Copyright © 2026 Cameron Mordoff. All rights reserved.
 
-This is not open source software. Third-party components keep their own licenses, under the [dependency license policy](docs/decisions/0002-license-policy.md).
+This is not open source software. Third-party components keep their own licenses, under the [dependency license policy](docs/decisions/0002-license-policy.md). The app lists them under **Help > Third-Party Licenses**.

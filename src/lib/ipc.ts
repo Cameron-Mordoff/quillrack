@@ -6,7 +6,7 @@ import type { LineEnding } from './editor/line-endings';
 export interface DocumentInfo {
   id: number;
   name: string;
-  /** Only to show it. Null for new files. */
+  /** Only to show it. Null if there is no file. */
   folder: string | null;
   size: number;
   /** Null for binary files. */
@@ -24,6 +24,9 @@ export interface DocumentInfo {
 
 /** An empty document. There is no text to read for it. */
 export const newDocument = (name: string) => invoke<DocumentInfo>('new_document', { name });
+
+/** The licenses of everything in the app that others made. It has no text to read if it was open already. */
+export const openLicenses = () => invoke<DocumentInfo>('open_licenses');
 
 export interface Opened {
   /** A file that was open already comes back with the ID it had, and has no text to read. */

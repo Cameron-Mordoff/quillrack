@@ -4,6 +4,7 @@ fn main() {
     let commands = &[
         "set_menu",
         "new_document",
+        "open_licenses",
         "open_documents",
         "reopen_closed_document",
         "read_document",
@@ -23,6 +24,7 @@ fn main() {
     let commands = &[
         "set_menu",
         "new_document",
+        "open_licenses",
         "open_documents",
         "reopen_closed_document",
         "read_document",

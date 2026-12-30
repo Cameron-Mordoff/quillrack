@@ -83,7 +83,18 @@ If something is wrong before step 6, delete the draft and the tag, fix it, and s
 - The text above the list of pull requests is in `.github/release-notes.md`. The list itself uses the titles of the pull requests.
 - A pull request that changes the release workflow or its scripts also builds both apps, but makes no release.
 - The Mac app has an ad-hoc signature. Without one, macOS says that a downloaded app is damaged, and offers no way to open it.
-- Before a build goes to other people, it needs a file with the licenses of all third-party parts: see decision 0002.
+
+## Update the third-party licenses
+
+Help > Third-Party Licenses shows `src-tauri/third-party-licenses.txt`. Write it again after every change to a dependency or to the Rust version, and commit it with that change:
+
+```powershell
+npm run notices
+```
+
+- `npm run notices -- --check` only compares. CI runs it, and fails if the file is out of date.
+- "No license text" means that a package comes without one. Save a copy from its repository in `scripts/licenses` and add it to the list in `scripts/notices.mjs`.
+- The script cannot see a new version of NSIS, which comes with the Tauri CLI. After updating the CLI, compare `scripts/licenses/nsis.txt` with `COPYING` in `%LOCALAPPDATA%\tauri\NSIS-*`.
 
 ## Try the Microsoft Store package
 

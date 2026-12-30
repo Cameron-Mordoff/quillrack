@@ -59,6 +59,8 @@ jobs:
           key: windows-${{ hashFiles('rust-toolchain.toml', 'src-tauri/Cargo.lock') }}
       - run: rustup toolchain install
       - run: npm ci
+      # Fails if a part has no license text, or if the file with all of them is out of date.
+      - run: npm run notices -- --check
       - run: npm run check
       - run: npm test
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check

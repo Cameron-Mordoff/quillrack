@@ -24,6 +24,7 @@ import {
   interruptedSaves,
   newDocument,
   openDocuments,
+  openLicenses,
   quit,
   readDocument,
   reopenClosedDocument,
@@ -189,6 +190,8 @@ export class Workspace {
       this.message = failed.map(errorMessage).join(' ');
     });
 
+  showLicenses = () => this.#run(async () => this.#open(await openLicenses()));
+
   reopenClosed = () =>
     this.#run(async () => {
       const info = await reopenClosedDocument();
@@ -293,8 +296,8 @@ export class Workspace {
   reopenWith = (encoding: string) =>
     this.#run(async () => {
       const tab = this.active;
-      if (tab.file.isNew) {
-        this.message = 'A new file has not been saved yet, so there is nothing to reopen.';
+      if (tab.file.folder === null) {
+        this.message = 'There is no file on disk to reopen.';
         return;
       }
       if (tab.edited) {

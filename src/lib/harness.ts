@@ -351,6 +351,16 @@ async function testTabs(): Promise<object> {
     await idle();
   };
 
+  // The licenses open once, cannot be changed or saved, and are not a file to reopen later.
+  for (let i = 0; i < 2; i++) await run('help.licenses');
+  expectTabs('Third-Party Licenses', 'Third-Party Licenses');
+  if (!view.state.readOnly || !text('.read-only')) throw new Error('The licenses can be edited');
+  if (!view.state.doc.toString().includes('Mozilla Public License Version 2.0')) throw new Error('No license texts');
+  if (!(await runSave()).includes('is open read-only')) throw new Error(`Saving says: ${text('.message')}`);
+  await run('tab.close');
+  await run('file.reopen');
+  expectTabs('Untitled', 'Untitled');
+
   // Two files from one dialog. The first takes the place of the empty new file.
   await run('file.open');
   expectTabs('a.txt,long.txt', 'long.txt');
