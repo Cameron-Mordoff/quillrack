@@ -1,6 +1,6 @@
 # Quillrack: project handoff
 
-Status: Phase 0 finished December 29, 2026. Next: plan Phase 1. Prepared December 27, 2026.
+Status: Phase 1 finished December 29, 2026, with pre-release 0.1.0. Next: plan Phase 2. Prepared December 27, 2026.
 Place this file at `docs/HANDOFF.md`. `CLAUDE.md` goes in the repo root.
 
 ## 1. What this is

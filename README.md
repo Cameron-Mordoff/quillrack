@@ -123,7 +123,7 @@ The interface runs in the system's own web view through [Tauri](https://tauri.ap
 ## Roadmap
 
 - [x] **Phase 0: Prove the stack.** Speed, safe saves and the macOS sandbox
-- [ ] **Phase 1: Trustworthy files.** Encodings, line endings, tabs and native menus
+- [x] **Phase 1: Trustworthy files.** Encodings, line endings, tabs and native menus
 - [ ] **Phase 2: Daily driver.** Session restore, find and replace, themes and settings
 - [ ] **Phase 3: Power editing.** Column mode, macros, split view and find in folder
 - [ ] **Phase 4: IT toolkit.** Built-in tools, compare, log mode and CSV view
