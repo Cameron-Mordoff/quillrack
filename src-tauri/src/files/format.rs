@@ -51,6 +51,9 @@ pub enum ReadOnlyReason {
     /// Also covers valid text that would come back as different bytes.
     #[error("parts of this file are not valid {}", .0.name())]
     NotReversible(Charset),
+    /// A text that comes with the app. There is no file to save it to.
+    #[error("it is part of Quillrack")]
+    BuiltIn,
 }
 
 /// A file as the editor gets it.

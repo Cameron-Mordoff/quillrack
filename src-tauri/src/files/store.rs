@@ -28,7 +28,7 @@ const MAX_CLOSED: usize = 20;
 type Hash = [u8; 32];
 
 struct OpenDocument {
-    /// `None` until a new file is saved for the first time.
+    /// `None` until a new file is saved for the first time, and for texts that come with the app.
     path: Option<PathBuf>,
     /// The same without symlinks. Worked out only once, because a network share can be slow or gone.
     real_path: Option<PathBuf>,
@@ -60,7 +60,7 @@ struct ClosedDocument {
 pub struct DocumentInfo {
     pub id: u32,
     pub name: String,
-    /// Only to show it. `None` for new files.
+    /// Only to show it. `None` if there is no file.
     pub folder: Option<String>,
     pub size: usize,
     pub encoding: Option<&'static str>,
@@ -84,7 +84,7 @@ impl OpenDocument {
             read_only: self.read_only.map(|reason| reason.to_string()),
             // An empty new file has nothing to lose, whatever its encoding.
             converted: self.path.is_some() && self.charset != self.charset_on_disk,
-            is_new: self.path.is_none(),
+            is_new: self.path.is_none() && self.read_only.is_none(),
         }
     }
 
@@ -153,8 +153,11 @@ impl Open {
     }
 
     fn find(&self, real_path: &Path) -> Option<DocumentInfo> {
-        let mut documents = self.documents.iter();
-        let (id, document) = documents.find(|(_, it)| it.real_path.as_deref() == Some(real_path))?;
+        self.find_by(|it| it.real_path.as_deref() == Some(real_path))
+    }
+
+    fn find_by(&self, wanted: impl Fn(&OpenDocument) -> bool) -> Option<DocumentInfo> {
+        let (id, document) = self.documents.iter().find(|(_, it)| wanted(it))?;
         Some(document.info(*id))
     }
 
@@ -195,6 +198,29 @@ impl Documents {
             charset_on_disk: charset,
             on_disk: Sha256::digest([]).into(),
             text: None,
+            access: None,
+        })
+    }
+
+    /// A text that comes with the app, to read only. Like `open`, this never opens it twice.
+    pub fn open_built_in(&self, name: &str, text: &str) -> DocumentInfo {
+        let mut open = self.lock();
+        let is_open = |it: &OpenDocument| it.read_only == Some(ReadOnlyReason::BuiltIn) && it.name == name;
+        if let Some(info) = open.find_by(is_open) {
+            return info;
+        }
+        let Loaded { text: loaded, charset, line_ending, .. } = format::load(text.into(), None);
+        open.insert(OpenDocument {
+            path: None,
+            real_path: None,
+            name: name.to_owned(),
+            size: text.len(),
+            charset,
+            line_ending,
+            read_only: Some(ReadOnlyReason::BuiltIn),
+            charset_on_disk: charset,
+            on_disk: Sha256::digest(text).into(),
+            text: Some(loaded),
             access: None,
         })
     }
@@ -642,6 +668,24 @@ mod tests {
         let documents = documents();
         let id = open_in_editor(&documents, &path);
         assert!(matches!(documents.encode(id, b"binary"), Err(AppError::ReadOnly { .. })));
+    }
+
+    #[test]
+    fn a_text_that_comes_with_the_app_opens_once_and_cannot_be_changed() {
+        let documents = documents();
+        let info = documents.open_built_in("Licenses", "one\ntwo\n");
+        assert_eq!((info.is_new, info.folder), (false, None));
+        assert_eq!(info.read_only.as_deref(), Some("it is part of Quillrack"));
+        assert_eq!(documents.take_text(info.id).unwrap(), "one\ntwo\n");
+        assert_eq!(documents.open_built_in("Licenses", "one\ntwo\n").id, info.id);
+
+        let utf_8 = Charset::named("UTF-8", true).unwrap();
+        assert!(matches!(documents.save(info.id, b"new"), Err(AppError::ReadOnly { .. })));
+        assert!(matches!(documents.encode(info.id, b"new"), Err(AppError::ReadOnly { .. })));
+        assert!(matches!(documents.convert(info.id, utf_8), Err(AppError::ReadOnly { .. })));
+
+        documents.close(info.id);
+        assert!(documents.reopen_closed().unwrap().is_none());
     }
 
     #[test]

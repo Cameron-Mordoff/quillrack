@@ -50,6 +50,15 @@ pub fn new_document(name: String, documents: State<'_, Documents>) -> DocumentIn
     documents.create(name)
 }
 
+/// Written by scripts/notices.mjs.
+const LICENSES: &str = include_str!("../../third-party-licenses.txt");
+
+/// The licenses of everything in the app that others made.
+#[tauri::command(async)]
+pub fn open_licenses(documents: State<'_, Documents>) -> DocumentInfo {
+    documents.open_built_in("Third-Party Licenses", LICENSES)
+}
+
 /// Shows the system open dialog. Returns nothing to open if the user cancels.
 #[tauri::command(async)]
 pub fn open_documents(app: AppHandle, window: WebviewWindow, documents: State<'_, Documents>) -> Opened {

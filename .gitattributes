@@ -4,6 +4,9 @@
 # Byte-exact test files. Git must never convert these.
 test-fixtures/** -text
 
+# Written by a script, so GitHub folds it in diffs.
+src-tauri/third-party-licenses.txt linguist-generated
+
 *.png binary
 *.ico binary
 *.icns binary
