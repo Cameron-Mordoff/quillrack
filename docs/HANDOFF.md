@@ -155,6 +155,7 @@ Handle these in the design. They are expensive to add later.
 11. **JSON numbers.** `JSON.parse` corrupts integers above 2^53. Format by token instead of parsing and re-serializing.
 12. **The Mac App Store sandbox limits file access.** See section 9. It affects saving, session restore, folder search and the command line, so build for it from the start.
 13. **Close behavior.** On macOS, closing the last window does not normally quit the app, and Cmd+Q must still save the session. Tauri has no event for Quit in the Dock or for logging out: see `docs/decisions/0007-tabs-and-closing.md`.
+14. **Windows gives packaged apps a private copy of some `AppData` folders.** In the Microsoft Store version, a file that is saved directly in a folder such as `AppData\Roaming` disappears for every other program. Solve this before the Store release: see `docs/decisions/0008-msix.md`.
 
 ## 6. Language detection
 
@@ -229,7 +230,7 @@ One codebase, with a build flag for each channel:
 ### Costs
 
 - **Apple:** $99 per year. Not needed until Phase 5. The Small Business Program reduces Apple's commission to 15%; it requires enrollment.
-- **Microsoft:** registration is free for individuals, and the store signs MSIX packages at no charge. Tauri does not build MSIX, so that needs its own packaging step. EXE and MSI submissions need our own certificate. Its commission on apps was reported as 15%.
+- **Microsoft:** registration is free for individuals, and the store signs MSIX packages at no charge. Tauri does not build MSIX, so `scripts/pack-msix.ps1` does. EXE and MSI submissions need our own certificate. Its commission on apps was reported as 15%.
 - **Break-even:** at $9.99 with a 15% commission, about 12 Mac sales a year cover Apple's fee, before tax.
 
 ### Pricing
@@ -285,7 +286,7 @@ Column mode, line operations, bookmarks, split view, macros, find in folder, cus
 Built-in tools from section 3, compare, log mode, CSV view.
 
 **Phase 5: Release.**
-Name check, developer accounts, pricing decision, in-app purchase, sandboxed store builds, TestFlight, file associations, command line, printing, accessibility pass, icon, privacy policy, store listings.
+Name check, developer accounts, pricing decision, in-app purchase, sandboxed store builds, saving in `AppData` in the MSIX package (trap 14), TestFlight, file associations, command line, printing, accessibility pass, icon, privacy policy, store listings.
 *Exit:* approved in both stores.
 
 **Phase 6: Extract the template.**
