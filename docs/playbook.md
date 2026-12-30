@@ -85,6 +85,26 @@ If something is wrong before step 6, delete the draft and the tag, fix it, and s
 - The Mac app has an ad-hoc signature. Without one, macOS says that a downloaded app is damaged, and offers no way to open it.
 - Before a build goes to other people, it needs a file with the licenses of all third-party parts: see decision 0002.
 
+## Try the Microsoft Store package
+
+It needs the Windows SDK. Build and pack the app:
+
+```powershell
+npm run tauri build -- --no-bundle
+./scripts/pack-msix.ps1
+```
+
+Install it from PowerShell as administrator, and remove it again when you are done:
+
+```powershell
+Add-AppxPackage -Path src-tauri/target/release/msix/quillrack.msix -AllowUnsigned
+Get-AppxPackage Quillrack.Trial* | Remove-AppxPackage
+```
+
+- An unsigned package needs no certificate and no Developer Mode. Windows only accepts it with a fixed number in the publisher, which the script adds.
+- To run a command the way the packaged app would, use `Invoke-CommandInDesktopPackage`. It sees the same redirected `AppData` as the app.
+- When testing, put files directly in `AppData\Roaming` too. In a folder of your own inside it, everything works, and the problem in decision 0008 stays hidden.
+
 ## Automated UI tests and benchmarks
 
 These run inside a special build of the app, called `quillrack-harness`:
