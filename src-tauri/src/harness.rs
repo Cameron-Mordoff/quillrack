@@ -2,6 +2,7 @@
 
 use std::{
     env, fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -53,9 +54,12 @@ pub fn save_as(dialog: impl Fn(Option<PathBuf>, String) -> Option<PathBuf>) -> O
     Some(picked.filter(|path| path.file_name() == copy.file_name()))
 }
 
-/// Takes the place of the question about unsaved changes. Each one uses up a line of `<dir>/answers`.
-/// `dialog` asks for real.
+/// Takes the place of every question about saving. Each one uses up a line of `<dir>/answers`.
+/// `dialog` asks for real. The sandbox check always saves.
 pub fn answer() -> Option<Answer> {
+    if env::var_os(ONLY).is_some() {
+        return Some(Answer::Save);
+    }
     let dir = PathBuf::from(env::var_os(DIR)?);
     Some(match next_line(&dir.join("answers")).as_deref() {
         Some("save") => Answer::Save,
@@ -206,6 +210,32 @@ pub fn harness_place(
         Ok((position.x, position.y, size.width, size.height, window.is_maximized()?))
     };
     place().map_err(|error: tauri::Error| error.to_string())
+}
+
+/// Adds a line to a file in the test folder, as a program does that writes a log.
+#[tauri::command]
+pub fn harness_append(name: String, line: String) -> Result<(), String> {
+    let dir = env::var_os(DIR).map(PathBuf::from).filter(|_| is_plain_name(&name));
+    let path = dir.ok_or("Not a file in the test folder")?.join(name);
+    let file = fs::OpenOptions::new().append(true).open(path);
+    file.and_then(|mut file| writeln!(file, "{line}")).map_err(|error| error.to_string())
+}
+
+/// Changes a file in the test folder the way most programs save, or deletes it if there are no `bytes`.
+/// Returns what it held before.
+#[tauri::command]
+pub fn harness_write(name: String, bytes: Option<Vec<u8>>) -> Result<Option<String>, String> {
+    let dir = env::var_os(DIR).map(PathBuf::from).filter(|_| is_plain_name(&name));
+    let path = dir.ok_or("Not a file in the test folder")?.join(name);
+    let before = fs::read(&path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let changed = match bytes {
+        Some(bytes) => {
+            let new = path.with_extension("new");
+            fs::write(&new, bytes).and_then(|()| fs::rename(&new, &path))
+        }
+        None => fs::remove_file(&path),
+    };
+    changed.map(|()| before).map_err(|error| error.to_string())
 }
 
 fn outcome(result: std::io::Result<()>) -> String {

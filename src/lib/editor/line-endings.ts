@@ -6,7 +6,7 @@
  * - A new line break gets the ending of the line it is added to.
  * - Undo and redo bring back the endings along with the text.
  */
-import { invertedEffects, isolateHistory } from '@codemirror/commands';
+import { invertedEffects } from '@codemirror/commands';
 import {
   MapMode,
   RangeSet,
@@ -79,7 +79,7 @@ export function readEndings(doc: string | Text, detected: LineEnding): Endings {
 }
 
 /** Replaces all endings. The positions are those after the transaction. */
-const setEndings = StateEffect.define<Endings>({
+export const setEndings = StateEffect.define<Endings>({
   map: ({ usual, others }, changes) => ({ usual, others: others.map(changes) }),
 });
 
@@ -227,13 +227,4 @@ export function* filePieces(contents: Contents, size: number): Generator<string>
 /** Gives every line the same ending. It is one step in the undo history. */
 export function convertLineEndings(ending: UniformEnding): TransactionSpec {
   return { effects: setEndings.of(uniform(ending)) };
-}
-
-/** Replaces the whole text, line endings included. One undo brings all of it back. */
-export function replaceText({ doc }: EditorState, text: string, ending: LineEnding): TransactionSpec {
-  return {
-    changes: { from: 0, to: doc.length, insert: text },
-    effects: setEndings.of(readEndings(text, ending)),
-    annotations: isolateHistory.of('full'),
-  };
 }

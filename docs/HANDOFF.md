@@ -126,7 +126,7 @@ quillrack/
     shared/           candidates for reuse (section 11), such as the command registry
     components/       tabs, status bar, palette, dialogs
   src-tauri/src/
-    files/            open, save, encoding, line endings, watching
+    files/            open, save, encoding, line endings, changes on disk
     session/          recovery store
     search/           find in files
     shared/           Rust side of the same, including FileAccess
@@ -141,7 +141,7 @@ Handle these in the design. They are expensive to add later.
 2. **`encoding_rs` decodes UTF-16 but does not encode to it.** Write UTF-16 output ourselves, with tests.
 3. **Encoding detection is a guess.** Check for a BOM, then strict UTF-8, then use a detector. If decoding was lossy, warn and block a normal save. If a character cannot be written in the target encoding, stop and show where it is.
 4. **Temp-file-and-rename saves have side effects.** They can break symlinks and drop permissions, ACLs, extended attributes or alternate data streams. Preserve these, or fall back to an in-place write with a backup. On Windows, always give `ReplaceFileW` a backup name: without one, a failure can remove the original. Apple's replacement API keeps permissions, ACLs and extended attributes (tested on macOS 26 and 27), but refuses a file whose ACL denies deletion. Replacing a file also breaks its hard links, and a temp file beside a restricted file briefly has the folder's permissions, not the file's. `docs/decisions/0006-saving.md` says how saving handles all of this. Test network shares and cloud-synced folders.
-5. **Files change while open.** Check the file again immediately before saving, not only through the watcher.
+5. **Files change while open.** Check the file again immediately before saving, not only every two seconds. See `docs/decisions/0011-changes-on-disk.md`.
 6. **Recovery data is sensitive.** Unsaved tabs may hold passwords or tokens. Store them in the per-user app data folder with user-only permissions, delete them when a tab is discarded, and offer a setting to turn recovery off. Document that they are not encrypted. `docs/decisions/0009-recovery.md` says how it works.
 7. **Large files.** Highlighting is the slow part, not the file size. The first limit comes from `docs/measurements/phase-0.md`; the others still need measuring:
    - Up to 2 MB: everything on

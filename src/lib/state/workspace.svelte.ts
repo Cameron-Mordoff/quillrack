@@ -1,26 +1,30 @@
-import type { EditorState, Extension } from '@codemirror/state';
+import type { EditorState, Extension, StateEffect } from '@codemirror/state';
 import { EditorView, type Command as EditorCommand } from '@codemirror/view';
 import { isMac } from '../../shared/commands';
 import {
   contents,
   convertLineEndings,
   fileText,
-  replaceText,
   sameContents,
   type Contents,
   type LineEnding,
   type UniformEnding,
 } from '../editor/line-endings';
 import { positionOf } from '../editor/position';
-import { createState, highlighting } from '../editor/setup';
+import { replaceText } from '../editor/replace';
+import { changeFileKind, createState, languageOf } from '../editor/setup';
 import { decode, encode } from '../editor/text';
 import { encodingLabel } from '../encodings';
 import {
+  acceptNewer,
   askToSave,
+  askToWriteAgain,
   closeDocument,
   closeWindow,
   convertDocument,
+  errorCode,
   errorMessage,
+  keepMine,
   loadDocument,
   newDocument,
   openBackups,
@@ -30,21 +34,30 @@ import {
   quitting,
   readDocument,
   readDraft,
+  readNewer,
   reopenClosedDocument,
   reopenDocumentAs,
   saveDocument,
   saveDocumentAs,
   type DocumentInfo,
   type Loaded,
+  type OnDisk,
   type Opened,
   type Place,
   type Start,
 } from '../ipc';
+import { DiskWatch } from './disk-watch';
 import { untitledName } from './names';
 import { Recovery } from './recovery';
-import { Tab } from './tab.svelte';
+import { Tab, type Notice } from './tab.svelte';
 
 export const LINE_ENDINGS: Record<LineEnding, string> = { lf: 'LF', crlf: 'CRLF', cr: 'CR', mixed: 'Mixed' };
+
+/**
+ * How many characters undo keeps of earlier versions of a file. A large file that another program
+ * writes all the time would fill the memory otherwise.
+ */
+const UNDO_LIMIT = 32 * 1024 * 1024;
 
 /**
  * The open files and the one editor that shows them. Its methods never throw: what goes wrong ends
@@ -69,6 +82,10 @@ export class Workspace {
   #running: Promise<void> = Promise.resolve();
   #leaving = false;
   #isWrittenDown = $state(false);
+  /** The last message that another one may replace at any time. */
+  #passing = '';
+  /** The files that were reloaded a moment ago. */
+  #reloaded = { names: new Set<string>(), at: 0 };
   /** Takes the place of the last tab. Kept for the next time if the user cancels. */
   #spare?: DocumentInfo;
 
@@ -86,6 +103,12 @@ export class Workspace {
     }),
     (error) => (this.message = errorMessage(error)),
     (isComplete) => (this.#isWrittenDown = isComplete),
+  );
+
+  readonly #disk = new DiskWatch<Tab>(
+    () => this,
+    () => this.busy,
+    (tab, onDisk) => this.#found(tab, onDisk),
   );
 
   constructor(start: Start) {
@@ -111,7 +134,11 @@ export class Workspace {
     this.#view = new EditorView({ parent: host, state: this.active.state });
     this.#view.focus();
     this.#restore(this.#start);
-    return () => this.#view.destroy();
+    const stop = this.#disk.start();
+    return () => {
+      stop();
+      this.#view.destroy();
+    };
   }
 
   #watch(): Extension {
@@ -125,18 +152,18 @@ export class Workspace {
     });
   }
 
-  #createState(info: DocumentInfo, doc: string): EditorState {
+  #createState(file: DocumentInfo, text: string | Contents): EditorState {
     return createState({
-      doc,
-      lineEnding: info.lineEnding ?? 'lf',
-      readOnly: info.readOnly !== null,
-      extensions: [this.#extensions, highlighting(info.name, info.size)],
+      text: typeof text === 'string' ? { doc: text, ending: file.lineEnding ?? 'lf' } : text,
+      file,
+      extensions: this.#extensions,
     });
   }
 
   /** Shown while a tab loads. Nothing can be typed in it, and nothing of it is ever saved. */
-  #standIn(): EditorState {
-    return createState({ readOnly: true, extensions: this.#extensions });
+  #standIn(text?: Contents): EditorState {
+    const file = { name: '', size: 0, readOnly: 'it is loading' };
+    return createState({ text, file, extensions: this.#extensions });
   }
 
   #stateOf(tab: Tab): EditorState {
@@ -186,6 +213,12 @@ export class Workspace {
     this.offer = undefined;
   }
 
+  /** Says something that happened by itself, unless the user still has to read something else. */
+  #mention(message: string): void {
+    if (this.message && this.message !== this.#passing) return;
+    this.message = this.#passing = message;
+  }
+
   // Tabs
 
   activate(tab: Tab): void {
@@ -211,6 +244,7 @@ export class Workspace {
     performance.mark('open:shown');
     // If it was tried before, the user decides when to try again.
     if (tab.isWaiting && !tab.notice) void this.#load(tab);
+    this.#disk.look(tab);
   }
 
   #display(tab: Tab): void {
@@ -352,6 +386,8 @@ export class Workspace {
       const commands = hasFileText || document.isNew ? [] : ['notice.retry'];
       tab.notice = { text: errorMessage(problem), commands };
     }
+    // The unsaved text may be based on an older version of the file.
+    if (hasFileText && (hasDraft || !isWaiting)) void this.#disk.check(tab);
   }
 
   /** Gives a waiting tab its text. `draft` is the unsaved one. */
@@ -365,7 +401,7 @@ export class Workspace {
       state = this.#createState(file, text);
       tab.saved = contents(state);
       // As a change, so that undo leads back to what is on disk.
-      if (draft !== null) state = state.update(replaceText(state, draft, ending)).state;
+      if (draft !== null) state = state.update(replaceText(state, draft, ending).spec).state;
     }
     // The file may be shorter now.
     const [anchor, head, top] = [tab.place.anchor, tab.place.head, tab.place.top].map((at) =>
@@ -380,9 +416,13 @@ export class Workspace {
     if (tab === this.active) this.#display(tab);
   }
 
-  /** Loads the tab if it is still waiting. Returns false, and says so, if there is no text to work with. */
+  /**
+   * Loads the tab if it is still waiting, and lets a reload finish. Returns false, and says so, if there
+   * is no text to work with.
+   */
   async #hasText(tab: Tab): Promise<boolean> {
     if (tab.isWaiting) await this.#load(tab);
+    else await tab.loading;
     if (tab.isWaiting) this.message = `"${tab.file.name}" is not open yet, because it could not be read.`;
     return !tab.isWaiting;
   }
@@ -391,6 +431,136 @@ export class Workspace {
   retry = () => void this.#load(this.active);
 
   dismiss = () => void (this.active.notice = undefined);
+
+  // Changes by other programs
+
+  /** What a check of the file says. Comes every two seconds, so it does something only if that is new. */
+  #found(tab: Tab, onDisk: OnDisk | undefined): void {
+    if (!this.tabs.includes(tab)) return;
+    const versionOf = (it: OnDisk | undefined) => (it?.state === 'changed' ? it.version : 0);
+    const isNews = onDisk?.state !== tab.onDisk?.state || versionOf(onDisk) !== versionOf(tab.onDisk);
+    tab.onDisk = onDisk;
+    if (onDisk?.state === 'changed' && !tab.edited) void this.#reload(tab);
+    else if (isNews && onDisk) tab.notice = this.#noticeAbout(tab, onDisk);
+    else if (isNews && tab.notice?.isAboutDisk) tab.notice = undefined;
+  }
+
+  #noticeAbout({ file: { name, readOnly } }: Tab, onDisk: OnDisk): Notice {
+    const notice = (text: string, commands: string[] = []) => ({ text, commands, isAboutDisk: true });
+    if (onDisk.state === 'unreadable') {
+      return notice(`"${name}" was changed by another program. This tab has the old text. ${errorMessage(onDisk.problem)}`);
+    }
+    if (onDisk.state === 'missing') {
+      const kept = readOnly ? 'This tab still shows it.' : 'This tab still has its text, and saving brings it back.';
+      if (onDisk.hasFolder) return notice(`"${name}" was deleted or moved. ${kept}`);
+      return notice(
+        `"${name}" cannot be found, and neither can its folder. Maybe its drive is not connected. ` +
+          'This tab still has the text.',
+      );
+    }
+    const changed = `"${name}" was changed by another program, and you have unsaved changes.`;
+    // Undo does not work in a read-only text, so reloading would lose the changes for good.
+    const reason = onDisk.document.readOnly;
+    if (reason) return notice(`${changed} The new version cannot be edited: ${reason}.`, ['notice.keepMine']);
+    return notice(changed, ['notice.reload', 'notice.keepMine']);
+  }
+
+  /** Shows what another program wrote. If there are unsaved changes, only when the user `asked` for it. */
+  #reload(tab: Tab, asked = false): Promise<void> {
+    const reload = async () => {
+      const started = performance.now();
+      try {
+        await this.#showNewer(tab, asked);
+      } finally {
+        tab.loading = undefined;
+        this.#disk.rest(tab, performance.now() - started);
+      }
+    };
+    return (tab.loading ??= reload());
+  }
+
+  async #showNewer(tab: Tab, asked: boolean): Promise<void> {
+    if (tab.onDisk?.state !== 'changed') return;
+    const { id, version, document } = tab.onDisk;
+    // Fails if there is an even newer one by now. The next check finds that.
+    const bytes = await readNewer(id, version).catch(() => null);
+    // The user may have closed the tab or typed something meanwhile.
+    if (!bytes || !this.tabs.includes(tab) || (tab.edited && !asked)) return;
+    this.#replace(tab, document, decode(bytes));
+    tab.onDisk = undefined;
+    if (tab.notice?.isAboutDisk || asked) tab.notice = undefined;
+    // Until this, Rust refuses to save. If it fails, that is what should happen.
+    await acceptNewer(id, version).catch(() => {});
+    if (asked) this.message = `Reloaded "${document.name}". Undo brings your version back.`;
+    else this.#mentionReload(document);
+  }
+
+  #mentionReload({ name, readOnly }: DocumentInfo): void {
+    const now = performance.now();
+    // Files that change together are one message.
+    if (now - this.#reloaded.at > 1000) this.#reloaded.names.clear();
+    this.#reloaded.names.add(name);
+    this.#reloaded.at = now;
+    const { size } = this.#reloaded.names;
+    const undo = readOnly ? '' : ' Undo brings the old text back.';
+    if (size > 1) this.#mention(`${size} files were changed by another program and reloaded.`);
+    else this.#mention(`"${name}" was changed by another program and reloaded.${undo}`);
+  }
+
+  /** Replaces the text of a tab with a new version of the file. The cursor and the view stay where they are. */
+  #replace(tab: Tab, file: DocumentInfo, text: string): void {
+    const place = this.#placeOf(tab);
+    let state = this.#stateOf(tab);
+    const effects: StateEffect<unknown>[] = [];
+    const isOtherKind =
+      languageOf(file.name, file.size) !== languageOf(tab.file.name, tab.file.size) ||
+      (file.readOnly !== null) !== state.readOnly;
+    if (isOtherKind) effects.push(changeFileKind(file));
+
+    const { spec, isSame, move, from, replaced } = replaceText(state, text, file.lineEnding ?? 'lf');
+    tab.replaced += replaced;
+    let hasMoved = place.top > from;
+    if (tab.replaced > UNDO_LIMIT) {
+      // The same text without its history. Undo then leads back to this version, and not further.
+      state = this.#createState(tab.file, contents(state)).update({ selection: state.selection }).state;
+      this.#setState(tab, state);
+      tab.replaced = replaced;
+      hasMoved = true;
+    }
+    tab.place = { anchor: move(place.anchor), head: move(place.head), top: move(place.top) };
+    tab.scroll = EditorView.scrollIntoView(tab.place.top, { y: 'start', yMargin: 0 });
+    tab.file = file;
+    if (!isSame || effects.length) {
+      if (hasMoved && tab === this.active) effects.push(tab.scroll);
+      const change = isSame ? { effects } : { ...spec, effects: [spec.effects ?? [], effects].flat() };
+      if (tab === this.active) this.#view.dispatch(change);
+      else tab.state = state.update(change).state;
+    }
+    tab.saved = contents(this.#stateOf(tab));
+    tab.changed(tab.saved);
+  }
+
+  /** For the user's choice in the bar above the text. */
+  reloadChanged = () =>
+    this.#run(async () => {
+      const tab = this.active;
+      await this.#reload(tab, true);
+      if (tab.onDisk?.state === 'changed') this.message = `"${tab.file.name}" was changed once more. Please choose again.`;
+    });
+
+  /** The next save replaces the version on disk. If that changes once more, this has to be asked again. */
+  keepMine = () =>
+    this.#run(async () => {
+      const tab = this.active;
+      if (tab.onDisk?.state !== 'changed') return;
+      tab.file = await keepMine(tab.onDisk.id, tab.onDisk.version);
+      // Undo can lead back to the text from before, but that is not what is on disk now.
+      tab.saved = null;
+      tab.changed(contents(this.#stateOf(tab)));
+      tab.onDisk = undefined;
+      tab.notice = undefined;
+      this.message = `The next save replaces the new version of "${tab.file.name}".`;
+    });
 
   // Closing
 
@@ -461,10 +631,11 @@ export class Workspace {
         if (!tab.edited) continue;
       }
       const asked = contents(this.#stateOf(tab));
-      const answer = await askToSave(tab.file.id);
+      const { isMissing } = tab;
+      const answer = await askToSave(tab.file.id, isMissing);
       if (answer === 'cancel') return false;
       if (answer === 'discard') discarded.set(tab, asked);
-      else if (!(await this.#save(tab))) return false;
+      else if (!(await this.#save(tab, isMissing))) return false;
     }
     return true;
   }
@@ -484,7 +655,7 @@ export class Workspace {
     this.#run(async () => {
       const tab = this.active;
       // Without a pause if the text is there, or something could be typed before typing is off below.
-      if (tab.isWaiting && (!(await this.#hasText(tab)) || tab !== this.active)) return;
+      if ((tab.isWaiting || tab.loading) && (!(await this.#hasText(tab)) || tab !== this.active)) return;
       if (tab.file.folder === null) {
         this.message = 'There is no file on disk to reopen.';
         return;
@@ -495,14 +666,14 @@ export class Workspace {
       }
       // Text typed while the file is being read again would be lost, so typing is off until it is done.
       const before = this.#view.state;
-      this.#setState(tab, createState({ doc: before.doc, readOnly: true, extensions: this.#extensions }));
+      this.#setState(tab, this.#standIn(contents(before)));
       try {
         const info = await reopenDocumentAs(tab.file.id, encoding);
         const state = this.#createState(info, await readText(info));
         this.#setState(tab, state);
         tab.saved = contents(state);
         tab.changed(tab.saved);
-        tab.file = info;
+        this.#settled(tab, info);
       } catch (error) {
         this.#setState(tab, before);
         throw error;
@@ -530,14 +701,31 @@ export class Workspace {
   save = () => this.#run(async () => void (await this.#save(this.active)));
   saveAs = () => this.#run(async () => void (await this.#saveAs(this.active)));
 
-  /** Returns false if the file is not saved after this. */
-  async #save(tab: Tab): Promise<boolean> {
+  /** Returns false if the file is not saved after this. `again` brings it back if it was deleted. */
+  async #save(tab: Tab, again = false): Promise<boolean> {
     if (!(await this.#isEditable(tab))) return false;
     if (tab.file.isNew) return this.#saveAs(tab);
     const current = contents(this.#stateOf(tab));
-    const written = await saveDocument(tab.file.id, encode(fileText(current)));
+    const text = encode(fileText(current));
+    let written: boolean;
+    try {
+      written = await saveDocument(tab.file.id, text, again);
+    } catch (error) {
+      if (errorCode(error) === 'changedOnDisk') {
+        // Shows the choice, even if it was dismissed before.
+        tab.onDisk = undefined;
+        await this.#disk.check(tab);
+        // Without unsaved changes there is nothing to choose, and the new version is shown.
+        if (tab.loading) {
+          await tab.loading;
+          return false;
+        }
+      }
+      if (errorCode(error) !== 'missing' || !(await askToWriteAgain(tab.file.id))) throw error;
+      written = await saveDocument(tab.file.id, text, true);
+    }
     this.#markSaved(tab, current, { ...tab.file, converted: false });
-    this.message = written ? 'Saved' : 'No changes to save';
+    this.message = this.#passing = written ? 'Saved' : 'No changes to save';
     return true;
   }
 
@@ -547,14 +735,20 @@ export class Workspace {
     const info = await saveDocumentAs(tab.file.id, encode(fileText(current)));
     if (!info) return false;
     this.#markSaved(tab, current, info);
-    this.message = 'Saved';
+    this.message = this.#passing = 'Saved';
     return true;
+  }
+
+  /** The tab and its file belong together again, so there is nothing left to say. */
+  #settled(tab: Tab, file: DocumentInfo): void {
+    tab.file = file;
+    tab.onDisk = undefined;
+    tab.notice = undefined;
   }
 
   #markSaved(tab: Tab, current: Contents, info: DocumentInfo): void {
     tab.saved = current;
-    tab.file = info;
-    tab.notice = undefined;
+    this.#settled(tab, info);
     // Typing may have continued during the save.
     tab.changed(contents(this.#stateOf(tab)));
   }

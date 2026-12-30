@@ -5,6 +5,8 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
+    thread,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -17,7 +19,7 @@ use super::{
 use crate::{
     error::AppError,
     shared::{
-        file_access::{FileAccess, ReplaceError},
+        file_access::{FileAccess, ReplaceError, Stamp},
         hex,
     },
 };
@@ -27,6 +29,11 @@ const MB: u64 = 1024 * 1024;
 const MAX_OPEN_MB: u64 = 256;
 /// How many closed files can be opened again, last one first.
 const MAX_CLOSED: usize = 20;
+/// Many programs save by putting a new file in place of the old one. It can be gone for this long.
+const SWAP: Duration = Duration::from_millis(200);
+/// After reading a changed file, `check` leaves it alone for this many times as long. Otherwise a large
+/// log that keeps growing would be read all the time.
+const REST: u32 = 10;
 
 type Hash = [u8; 32];
 
@@ -44,8 +51,18 @@ struct OpenDocument {
     read_only: Option<ReadOnlyReason>,
     /// How the file on disk is written now. Differs from `charset` between converting and saving.
     charset_on_disk: Option<Charset>,
-    /// The file on disk as we last read or wrote it.
+    /// The version of the file that the text in the editor is based on. Only this one may be replaced
+    /// by a save.
     on_disk: Hash,
+    /// What `check` compares with. `None` if it has to read the file to be sure.
+    stamp: Option<Stamp>,
+    /// What another program wrote since then. Waits until the editor shows it, or the user decides to
+    /// replace it.
+    newer: Option<Box<Newer>>,
+    /// When `check` may read the file again.
+    rests_until: Option<Instant>,
+    /// The encoding that the user picked for this file. A newer version is read the same way.
+    chosen: Option<Charset>,
     /// UTF-8 without a BOM. Held only until the editor collects it.
     text: Option<String>,
     /// Unsaved text from before a restart, also only until the editor collects it.
@@ -55,6 +72,36 @@ struct OpenDocument {
     /// Keeps a reopened file accessible in the macOS sandbox until the document is closed.
     access: Option<Box<dyn Send>>,
     progress: Progress,
+}
+
+struct Newer {
+    /// Never used twice, so that an answer always belongs to the version that the user was asked about.
+    version: u32,
+    document: OpenDocument,
+}
+
+/// What happened to the file of an open document.
+#[derive(Debug, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Found {
+    /// `newer_text` has the new version.
+    Changed { id: u32, version: u32, document: DocumentInfo },
+    /// It was deleted or moved, or its drive is not connected.
+    Missing { id: u32, has_folder: bool },
+    /// It was changed, but the new version cannot be shown.
+    Unreadable { id: u32, problem: AppError },
+}
+
+/// What `look` found.
+enum Seen {
+    Same,
+    Version(Box<OpenDocument>),
+    Missing {
+        has_folder: bool,
+    },
+    Unreadable(AppError),
+    /// For example because another program is writing it right now.
+    Unknown,
 }
 
 /// How far a document from before a restart has come back.
@@ -153,6 +200,10 @@ impl OpenDocument {
             read_only: None,
             charset_on_disk: Some(charset),
             on_disk: Sha256::digest([]).into(),
+            stamp: None,
+            newer: None,
+            rests_until: None,
+            chosen: None,
             text: None,
             draft: None,
             token: None,
@@ -175,6 +226,11 @@ impl OpenDocument {
             converted: self.path.is_some() && self.charset != self.charset_on_disk,
             is_new: self.path.is_none() && self.read_only.is_none(),
         }
+    }
+
+    fn changed(&self, id: u32) -> Option<Found> {
+        let newer = self.newer.as_ref()?;
+        Some(Found::Changed { id, version: newer.version, document: newer.document.info(id) })
     }
 
     fn path(&self) -> Result<&Path, AppError> {
@@ -209,7 +265,29 @@ impl OpenDocument {
     fn written(&mut self, bytes: &[u8]) {
         self.on_disk = Sha256::digest(bytes).into();
         self.size = bytes.len();
+        if self.charset != self.charset_on_disk {
+            self.chosen = self.charset;
+        }
         self.charset_on_disk = self.charset;
+        self.newer = None;
+        self.look_closely();
+    }
+
+    /// The next `check` reads the file, whatever its size and date say.
+    fn look_closely(&mut self) {
+        self.stamp = None;
+        self.rests_until = None;
+        if let Some(newer) = &mut self.newer {
+            newer.document.stamp = None;
+        }
+    }
+
+    /// Fails if there is a newer one than the page knows.
+    fn take_newer(&mut self, version: u32) -> Result<OpenDocument, AppError> {
+        match self.newer.take_if(|newer| newer.version == version) {
+            Some(newer) => Ok(newer.document),
+            None => Err(AppError::ChangedAgain { name: self.name.clone() }),
+        }
     }
 }
 
@@ -228,6 +306,7 @@ fn not_saved(name: &str, error: ReplaceError) -> AppError {
 #[derive(Default)]
 struct Open {
     last_id: u32,
+    last_version: u32,
     documents: HashMap<u32, OpenDocument>,
     closed: Vec<ClosedDocument>,
 }
@@ -319,8 +398,9 @@ impl Documents {
     }
 
     fn open_with(&self, path: &Path, access: Option<Box<dyn Send>>) -> Result<DocumentInfo, AppError> {
-        // Before reading, so that opening a file twice costs nothing.
-        if let Some(info) = self.lock().find(&self.access.real_path(path)) {
+        // Before reading, so that opening a file twice costs nothing. Not while holding the lock: see `save`.
+        let real_path = self.access.real_path(path);
+        if let Some(info) = self.lock().find(&real_path) {
             return Ok(info);
         }
         let document = self.read(path, None, access)?;
@@ -353,7 +433,9 @@ impl Documents {
         let name = name_of(path);
         let failed = |source| AppError::Open { name: name.clone(), source };
 
-        let size_mb = self.access.size(path).map_err(failed)?.div_ceil(MB);
+        // Before reading, so that a change during it is noticed later.
+        let stamp = self.access.stamp(path).map_err(failed)?;
+        let size_mb = stamp.size.div_ceil(MB);
         if size_mb > MAX_OPEN_MB {
             return Err(AppError::TooLarge { name, size_mb, limit_mb: MAX_OPEN_MB });
         }
@@ -370,6 +452,10 @@ impl Documents {
             read_only,
             charset_on_disk: charset,
             on_disk,
+            stamp: Some(stamp),
+            newer: None,
+            rests_until: None,
+            chosen,
             text: Some(text),
             draft: None,
             token: None,
@@ -378,13 +464,126 @@ impl Documents {
         })
     }
 
+    /// Finds out if another program has changed or deleted the file since the editor got its text.
+    /// Returns nothing if not, or if that cannot be said right now. Can take long on a network share,
+    /// but holds up nothing else.
+    pub fn check(&self, id: u32) -> Option<Found> {
+        let (path, on_disk, known, chosen) = {
+            let open = self.lock();
+            let document = open.get(id).ok()?;
+            if document.progress != Progress::Done {
+                return None;
+            }
+            if document.rests_until.is_some_and(|until| Instant::now() < until) {
+                return document.changed(id);
+            }
+            let known = document.newer.as_ref().map_or(document.stamp, |newer| newer.document.stamp);
+            (document.path.clone()?, document.on_disk, known, document.chosen)
+        };
+        let started = Instant::now();
+        let seen = self.look(&path, known, chosen);
+
+        let mut open = self.lock();
+        let version = open.last_version + 1;
+        let document = open.get_mut(id).ok()?;
+        if document.on_disk != on_disk || document.path.as_ref() != Some(&path) {
+            // It was saved meanwhile, so what was seen may be out of date.
+            return None;
+        }
+        match seen {
+            Seen::Same | Seen::Unknown => {}
+            Seen::Missing { has_folder } => return Some(Found::Missing { id, has_folder }),
+            Seen::Unreadable(problem) => return Some(Found::Unreadable { id, problem }),
+            Seen::Version(seen) => {
+                document.rests_until = Some(Instant::now() + started.elapsed() * REST);
+                match &mut document.newer {
+                    // Only the date is new, or another program has undone its change.
+                    newer if seen.on_disk == on_disk => {
+                        *newer = None;
+                        document.stamp = seen.stamp;
+                    }
+                    Some(newer) if newer.document.on_disk == seen.on_disk => {
+                        newer.document.stamp = seen.stamp;
+                    }
+                    newer => {
+                        *newer = Some(Box::new(Newer { version, document: *seen }));
+                        open.last_version = version;
+                    }
+                }
+            }
+        }
+        open.get(id).ok()?.changed(id)
+    }
+
+    fn look(&self, path: &Path, known: Option<Stamp>, chosen: Option<Charset>) -> Seen {
+        let mut stamp = self.access.stamp(path);
+        let is_missing = |stamp: &io::Result<Stamp>| matches!(stamp, Err(error) if error.kind() == io::ErrorKind::NotFound);
+        if is_missing(&stamp) {
+            thread::sleep(SWAP);
+            stamp = self.access.stamp(path);
+        }
+        if is_missing(&stamp) {
+            return Seen::Missing { has_folder: self.access.has_folder(path) };
+        }
+        match stamp {
+            Ok(stamp) if Some(stamp) == known => return Seen::Same,
+            Ok(_) => {}
+            Err(_) => return Seen::Unknown,
+        }
+        let mut read = self.read(path, chosen, None);
+        if chosen.is_some() && read.as_ref().is_ok_and(|document| document.read_only.is_some()) {
+            // The other program writes a different encoding.
+            read = self.read(path, None, None);
+        }
+        match read {
+            Ok(document) => Seen::Version(Box::new(document)),
+            Err(error @ AppError::TooLarge { .. }) => Seen::Unreadable(error),
+            Err(_) => Seen::Unknown,
+        }
+    }
+
+    /// The text that `check` found. The document stays as it is until `accept_newer`.
+    pub fn newer_text(&self, id: u32, version: u32) -> Result<String, AppError> {
+        let open = self.lock();
+        let document = open.get(id)?;
+        let newer = document.newer.as_ref().filter(|newer| newer.version == version);
+        let text = newer.and_then(|newer| newer.document.text.clone());
+        text.ok_or_else(|| AppError::ChangedAgain { name: document.name.clone() })
+    }
+
+    /// The editor shows the newer version now, so what it sends from now on is based on that.
+    pub fn accept_newer(&self, id: u32, version: u32) -> Result<(), AppError> {
+        let mut open = self.lock();
+        let document = open.get_mut(id)?;
+        let newer = document.take_newer(version)?;
+        *document = OpenDocument {
+            text: None,
+            access: document.access.take(),
+            rests_until: document.rests_until,
+            ..newer
+        };
+        Ok(())
+    }
+
+    /// The user wants to replace the newer version with the text in the editor. The next save does it.
+    pub fn keep_mine(&self, id: u32, version: u32) -> Result<DocumentInfo, AppError> {
+        let mut open = self.lock();
+        let document = open.get_mut(id)?;
+        let newer = document.take_newer(version)?;
+        document.on_disk = newer.on_disk;
+        document.stamp = newer.stamp;
+        document.charset_on_disk = newer.charset_on_disk;
+        Ok(document.info(id))
+    }
+
     /// Reads the file again as another encoding. Unsaved changes in the editor are lost,
     /// so the frontend must not ask for this while there are any.
     pub fn reopen_as(&self, id: u32, charset: Charset) -> Result<DocumentInfo, AppError> {
+        let path = self.lock().get(id)?.path()?.to_path_buf();
+        // The old document stays as it is if this fails.
+        let mut fresh = self.read(&path, Some(charset), None)?;
         let mut open = self.lock();
         let document = open.get_mut(id)?;
-        // The old document stays as it is if this fails.
-        let mut fresh = self.read(document.path()?, Some(charset), None)?;
         fresh.access = document.access.take();
         *document = fresh;
         Ok(document.info(id))
@@ -490,9 +689,10 @@ impl Documents {
                 if document.on_disk == file.on_disk || is_saved() {
                     return (document, None);
                 }
-                // Makes a save refuse to overwrite what is there now.
+                // Makes a save refuse to overwrite what is there now, and `check` ask what to do.
                 document.on_disk = file.on_disk;
-                return (document, Some(AppError::DraftConflict { name }));
+                document.stamp = None;
+                return (document, None);
             }
             Err(AppError::Open { source, .. }) => source.to_string(),
             Err(error) => error.to_string(),
@@ -522,21 +722,46 @@ impl Documents {
     }
 
     /// Returns false if the file already had these exact bytes, in which case nothing is written.
-    pub fn save(&self, id: u32, text: &[u8]) -> Result<bool, AppError> {
+    /// `again` brings back a file that was deleted. If it is there after all, it makes no difference.
+    pub fn save(&self, id: u32, text: &[u8], again: bool) -> Result<bool, AppError> {
+        // A share that is offline takes many seconds to say so, but only the first time. Nobody else may
+        // have to wait for that, least of all what keeps unsaved text safe.
+        let path = self.lock().get(id)?.path.clone();
+        if let Some(path) = path {
+            let _ = self.access.stamp(&path);
+        }
+
         let mut open = self.lock();
         let document = open.get_mut(id)?;
         let bytes = document.encode(text)?;
         let (name, path) = (&document.name, document.path()?);
 
-        // Check the file itself right before writing, not only through a watcher.
+        if again {
+            match self.access.create(path, &bytes) {
+                Ok(()) => {
+                    document.written(&bytes);
+                    document.progress = Progress::Done;
+                    return Ok(true);
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(source) => return Err(AppError::Create { name: name.clone(), source }),
+            }
+        }
+
+        // Check the file itself right before writing, not only every now and then.
         let current = self.access.read(path).map_err(|source| match source.kind() {
-            io::ErrorKind::NotFound => AppError::Missing { name: name.clone() },
+            io::ErrorKind::NotFound if self.access.has_folder(path) => {
+                AppError::Missing { name: name.clone() }
+            }
+            io::ErrorKind::NotFound => AppError::MissingFolder { name: name.clone() },
             _ => AppError::Save { name: name.clone(), source },
         })?;
         let is_changed = current != bytes;
         if is_changed {
             if Hash::from(Sha256::digest(&current)) != document.on_disk {
-                return Err(AppError::ChangedOnDisk { name: name.clone() });
+                let name = name.clone();
+                document.look_closely();
+                return Err(AppError::ChangedOnDisk { name });
             }
             self.access.replace(path, &bytes).map_err(|error| not_saved(name, error))?;
         }
@@ -672,15 +897,18 @@ mod tests {
             let text = documents.take_text(info.id).unwrap();
 
             if info.read_only.is_some() {
-                assert!(matches!(documents.save(info.id, b"x"), Err(AppError::ReadOnly { .. })), "{name}");
+                assert!(
+                    matches!(documents.save(info.id, b"x", false), Err(AppError::ReadOnly { .. })),
+                    "{name}"
+                );
             } else {
                 let text = text.into_bytes();
                 // Unedited: same bytes, and no write at all.
-                assert!(!documents.save(info.id, &text).unwrap(), "{name}");
+                assert!(!documents.save(info.id, &text, false).unwrap(), "{name}");
                 // Edited and saved, then undone and saved: back to the original bytes.
-                assert!(documents.save(info.id, &[&text[..], b"\nmore"].concat()).unwrap(), "{name}");
+                assert!(documents.save(info.id, &[&text[..], b"\nmore"].concat(), false).unwrap(), "{name}");
                 assert_ne!(fs::read(&path).unwrap(), bytes, "{name}");
-                assert!(documents.save(info.id, &text).unwrap(), "{name}");
+                assert!(documents.save(info.id, &text, false).unwrap(), "{name}");
             }
             assert_eq!(fs::read(&path).unwrap(), bytes, "{name}");
         }
@@ -692,18 +920,254 @@ mod tests {
         let documents = documents();
         let id = open_in_editor(&documents, &path);
         fs::write(&path, "theirs\n").unwrap();
-        assert!(matches!(documents.save(id, b"edited\n"), Err(AppError::ChangedOnDisk { .. })));
+        assert!(matches!(documents.save(id, b"edited\n", false), Err(AppError::ChangedOnDisk { .. })));
         assert_eq!(fs::read(&path).unwrap(), b"theirs\n");
     }
 
+    /// The version and the text of what another program wrote.
+    fn changed(documents: &Documents, id: u32) -> Option<(u32, String)> {
+        // Tests cannot wait until the file may be read again.
+        documents.lock().get_mut(id).unwrap().rests_until = None;
+        match documents.check(id) {
+            None => None,
+            Some(Found::Changed { version, .. }) => {
+                Some((version, documents.newer_text(id, version).unwrap()))
+            }
+            Some(found) => panic!("{found:?}"),
+        }
+    }
+
     #[test]
-    fn save_reports_a_deleted_file_and_does_not_recreate_it() {
-        let (_dir, path) = file_with(b"one\n");
+    fn a_deleted_file_comes_back_only_if_the_user_wants_that() {
+        let (dir, path) = file_with(b"one\n");
         let documents = documents();
         let id = open_in_editor(&documents, &path);
         fs::remove_file(&path).unwrap();
-        assert!(matches!(documents.save(id, b"two\n"), Err(AppError::Missing { .. })));
+        assert!(matches!(documents.check(id), Some(Found::Missing { has_folder: true, .. })));
+        assert!(matches!(documents.save(id, b"two\n", false), Err(AppError::Missing { .. })));
         assert!(!path.exists());
+        assert!(documents.save(id, b"two\n", true).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"two\n");
+        assert!(documents.check(id).is_none());
+
+        // If it is there after all, it is protected like any other file.
+        fs::write(&path, "theirs\n").unwrap();
+        assert!(matches!(documents.save(id, b"mine\n", true), Err(AppError::ChangedOnDisk { .. })));
+        assert_eq!(fs::read(&path).unwrap(), b"theirs\n");
+
+        // The folder does not come back.
+        fs::remove_dir_all(dir.path()).unwrap();
+        assert!(matches!(documents.check(id), Some(Found::Missing { has_folder: false, .. })));
+        assert!(matches!(documents.save(id, b"mine\n", false), Err(AppError::MissingFolder { .. })));
+        assert!(matches!(documents.save(id, b"mine\n", true), Err(AppError::Create { .. })));
+    }
+
+    #[test]
+    fn a_change_by_another_program_is_noticed_and_can_be_accepted() {
+        let (_dir, path) = file_with(b"one\r\n");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        assert!(documents.check(id).is_none());
+
+        fs::write(&path, "\u{feff}theirs\n").unwrap();
+        let (version, text) = changed(&documents, id).unwrap();
+        assert_eq!(text, "theirs\n");
+        // The same change again is no news.
+        assert_eq!(changed(&documents, id).unwrap().0, version);
+        // Until the editor shows it, a save is still based on the old text.
+        assert!(matches!(documents.save(id, b"mine\n", false), Err(AppError::ChangedOnDisk { .. })));
+        assert_eq!(changed(&documents, id).unwrap().0, version);
+
+        documents.accept_newer(id, version).unwrap();
+        assert!(changed(&documents, id).is_none());
+        assert!(documents.take_text(id).is_err());
+        let info = documents.lock().get(id).unwrap().info(id);
+        assert_eq!((info.bom, info.line_ending, info.converted), (true, Some(LineEnding::Lf), false));
+        assert!(documents.save(id, b"mine\n", false).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), "\u{feff}mine\n".as_bytes());
+        assert!(changed(&documents, id).is_none());
+    }
+
+    #[test]
+    fn keeping_mine_replaces_only_the_version_the_user_was_asked_about() {
+        let (_dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        fs::write(&path, "first\n").unwrap();
+        let (first, _) = changed(&documents, id).unwrap();
+        fs::write(&path, "second!\n").unwrap();
+        let (second, text) = changed(&documents, id).unwrap();
+        assert_eq!(text, "second!\n");
+        // An answer that comes too late.
+        assert!(matches!(documents.keep_mine(id, first), Err(AppError::ChangedAgain { .. })));
+        assert!(matches!(documents.accept_newer(id, first), Err(AppError::ChangedAgain { .. })));
+        assert!(matches!(documents.newer_text(id, first), Err(AppError::ChangedAgain { .. })));
+        assert!(matches!(documents.save(id, b"mine\n", false), Err(AppError::ChangedOnDisk { .. })));
+
+        documents.keep_mine(id, second).unwrap();
+        assert!(changed(&documents, id).is_none());
+        assert_eq!(fs::read(&path).unwrap(), b"second!\n");
+        // One more change, and the answer does not count any more.
+        fs::write(&path, "third\n").unwrap();
+        assert!(matches!(documents.save(id, b"mine\n", false), Err(AppError::ChangedOnDisk { .. })));
+        let (third, _) = changed(&documents, id).unwrap();
+        documents.keep_mine(id, third).unwrap();
+        assert!(documents.save(id, b"mine\n", false).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"mine\n");
+    }
+
+    #[test]
+    fn an_answer_survives_a_restart() {
+        let (_dir, path) = file_with(b"one\n");
+        let before = documents();
+        let id = open_in_editor(&before, &path);
+        fs::write(&path, "theirs\n").unwrap();
+        // Not answered yet, so it asks again.
+        let (after, restored) = restart(&before.saved(id).unwrap(), Some("mine\n"));
+        assert!(changed(&after, restored.unwrap().info.id).is_some());
+
+        let (version, _) = changed(&before, id).unwrap();
+        before.keep_mine(id, version).unwrap();
+        let (after, restored) = restart(&before.saved(id).unwrap(), Some("mine\n"));
+        let id = restored.unwrap().info.id;
+        assert!(changed(&after, id).is_none());
+        after.take_text(id).unwrap();
+        after.take_draft(id).unwrap();
+        assert!(after.save(id, b"mine\n", false).unwrap());
+    }
+
+    #[test]
+    fn a_file_with_the_same_contents_is_no_change() {
+        let (_dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        let touch = || {
+            let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(std::time::SystemTime::now() + Duration::from_secs(60)).unwrap();
+        };
+        touch();
+        assert!(changed(&documents, id).is_none());
+        // Another program takes its change back.
+        fs::write(&path, "theirs\n").unwrap();
+        assert!(changed(&documents, id).is_some());
+        fs::write(&path, "one\n").unwrap();
+        assert!(changed(&documents, id).is_none());
+        assert!(documents.save(id, b"mine\n", false).unwrap());
+    }
+
+    #[test]
+    fn a_newer_version_is_read_in_the_encoding_the_user_picked() {
+        let (_dir, path) = file_with(b"caf\xE9\n");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        documents.reopen_as(id, Charset::named("windows-1251", false).unwrap()).unwrap();
+        documents.take_text(id).unwrap();
+        fs::write(&path, b"\xE9 caf\xE9\n").unwrap();
+        let (version, text) = changed(&documents, id).unwrap();
+        assert_eq!(text, "\u{439} caf\u{439}\n");
+        documents.accept_newer(id, version).unwrap();
+        fs::write(&path, b"\xE9\n").unwrap();
+        assert_eq!(changed(&documents, id).unwrap().1, "\u{439}\n");
+
+        // Also after converting, but not if it does not fit any more.
+        let (_dir, path) = file_with(b"one\n");
+        let id = open_in_editor(&documents, &path);
+        documents.convert(id, Charset::named("UTF-16LE", false).unwrap()).unwrap();
+        documents.save(id, b"one\n", false).unwrap();
+        fs::write(&path, b"t\0w\0o\0").unwrap();
+        assert_eq!(changed(&documents, id).unwrap().1, "two");
+        fs::write(&path, b"one").unwrap();
+        assert_eq!(changed(&documents, id).unwrap().1, "one");
+    }
+
+    #[test]
+    fn a_large_file_that_keeps_changing_is_not_read_all_the_time() {
+        let (_dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        fs::write(&path, "first\n").unwrap();
+        documents.check(id).unwrap();
+        documents.lock().get_mut(id).unwrap().rests_until = Some(Instant::now() + Duration::from_secs(60));
+        fs::write(&path, "second!\n").unwrap();
+        let Some(Found::Changed { version, .. }) = documents.check(id) else { panic!() };
+        assert_eq!(documents.newer_text(id, version).unwrap(), "first\n");
+        // A save never relies on that.
+        assert!(matches!(documents.save(id, b"mine\n", false), Err(AppError::ChangedOnDisk { .. })));
+        let Some(Found::Changed { version, .. }) = documents.check(id) else { panic!() };
+        assert_eq!(documents.newer_text(id, version).unwrap(), "second!\n");
+    }
+
+    #[test]
+    fn a_file_that_became_too_large_says_so() {
+        let (_dir, path) = file_with(b"one\n");
+        let documents = documents();
+        let id = open_in_editor(&documents, &path);
+        fs::OpenOptions::new().write(true).open(&path).unwrap().set_len((MAX_OPEN_MB + 1) * MB).unwrap();
+        let found = documents.check(id);
+        assert!(matches!(found, Some(Found::Unreadable { problem: AppError::TooLarge { .. }, .. })));
+    }
+
+    #[test]
+    fn a_save_during_a_check_is_not_taken_for_a_change() {
+        /// Saves the document while `check` is looking at the file.
+        struct SaveMeanwhile(Mutex<Option<Box<dyn FnOnce() + Send>>>);
+        impl FileAccess for SaveMeanwhile {
+            fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+                let bytes = fs::read(path);
+                let save = self.0.lock().unwrap().take();
+                if let Some(save) = save {
+                    save();
+                }
+                bytes
+            }
+            fn replace(&self, path: &Path, contents: &[u8]) -> Result<(), ReplaceError> {
+                Ok(fs::write(path, contents)?)
+            }
+            fn interrupted_saves(&self) -> Vec<PathBuf> {
+                Vec::new()
+            }
+        }
+        let (_dir, path) = file_with(b"one\n");
+        let access: &'static SaveMeanwhile = Box::leak(Box::new(SaveMeanwhile(Mutex::new(None))));
+        struct Shared(&'static SaveMeanwhile);
+        impl FileAccess for Shared {
+            fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+                self.0.read(path)
+            }
+            fn replace(&self, path: &Path, contents: &[u8]) -> Result<(), ReplaceError> {
+                self.0.replace(path, contents)
+            }
+            fn interrupted_saves(&self) -> Vec<PathBuf> {
+                Vec::new()
+            }
+        }
+        let documents = Arc::new(Documents::new(Box::new(Shared(access))));
+        let id = open_in_editor(&documents, &path);
+        fs::write(&path, "theirs\n").unwrap();
+        let saving = documents.clone();
+        *access.0.lock().unwrap() = Some(Box::new(move || {
+            // What the check has read is out of date after this.
+            let bytes = saving.encode(id, b"mine\n").unwrap();
+            let path = saving.lock().get(id).unwrap().path.clone().unwrap();
+            saving.save_as(id, &path, &bytes).unwrap();
+        }));
+        assert!(documents.check(id).is_none());
+        assert!(changed(&documents, id).is_none());
+        assert_eq!(fs::read(&path).unwrap(), b"mine\n");
+    }
+
+    #[test]
+    fn only_loaded_files_are_checked() {
+        let documents = documents();
+        assert!(documents.check(documents.create("Untitled".into()).id).is_none());
+        assert!(documents.check(documents.open_built_in("Licenses", "text").id).is_none());
+        assert!(documents.check(99).is_none());
+        let (_dir, path) = file_with(b"one\n");
+        let id = open_in_editor(&documents, &path);
+        let saved = documents.saved(id).unwrap();
+        documents.close(id);
+        fs::write(&path, "theirs\n").unwrap();
+        assert!(documents.check(documents.expect(saved).id).is_none());
     }
 
     #[test]
@@ -714,7 +1178,7 @@ mod tests {
         let id = open_in_editor(&documents, &path);
         for attempt in 1..=2 {
             // The second try must fail for the same reason, not as a false "changed on disk".
-            assert!(matches!(documents.save(id, b"new\n"), Err(AppError::Save { .. })));
+            assert!(matches!(documents.save(id, b"new\n", false), Err(AppError::Save { .. })));
             assert_eq!(attempts.load(Ordering::Relaxed), attempt);
         }
         assert_eq!(fs::read(&path).unwrap(), b"old\n");
@@ -726,13 +1190,13 @@ mod tests {
         let before = documents();
         let id = open_in_editor(&before, &path);
         let token = before.remember(id).unwrap();
-        before.save(id, b"two\n").unwrap();
+        before.save(id, b"two\n", false).unwrap();
         drop(before);
 
         let after = documents();
         let (info, _) = after.reopen(&token).unwrap();
         assert_eq!(after.take_text(info.id).unwrap(), "two\n");
-        assert!(after.save(info.id, b"three\n").unwrap());
+        assert!(after.save(info.id, b"three\n", false).unwrap());
         assert_eq!(fs::read(&path).unwrap(), b"three\n");
     }
 
@@ -764,12 +1228,12 @@ mod tests {
         assert!(documents.convert(info.id, utf16).unwrap().converted);
         assert_eq!(fs::read(&path).unwrap(), original);
 
-        assert!(documents.save(info.id, &text).unwrap());
+        assert!(documents.save(info.id, &text, false).unwrap());
         let units = "caf\u{e9} \u{201c}x\u{201d}\r\n".encode_utf16().flat_map(u16::to_le_bytes);
         assert_eq!(fs::read(&path).unwrap(), [vec![0xFF, 0xFE], units.collect()].concat());
 
         documents.convert(info.id, windows_1252).unwrap();
-        assert!(documents.save(info.id, &text).unwrap());
+        assert!(documents.save(info.id, &text, false).unwrap());
         assert_eq!(fs::read(&path).unwrap(), original);
     }
 
@@ -779,7 +1243,7 @@ mod tests {
         let (_dir, path) = file_with(original);
         let documents = documents();
         let id = open_in_editor(&documents, &path);
-        let error = documents.save(id, "caf\u{e9}\nz\u{142}\n".as_bytes()).unwrap_err();
+        let error = documents.save(id, "caf\u{e9}\nz\u{142}\n".as_bytes(), false).unwrap_err();
         assert!(matches!(error, AppError::Unmappable { line: 2, column: 2, .. }), "{error}");
         assert_eq!(fs::read(&path).unwrap(), original);
     }
@@ -794,17 +1258,17 @@ mod tests {
         let info = documents.reopen_as(id, Charset::named("windows-1251", false).unwrap()).unwrap();
         assert_eq!((info.id, info.encoding), (id, Some("windows-1251")));
         // The editor still shows the old reading. Saving that would change the file.
-        assert!(matches!(documents.save(id, "caf\u{e9}\n".as_bytes()), Err(AppError::InvalidText)));
+        assert!(matches!(documents.save(id, "caf\u{e9}\n".as_bytes(), false), Err(AppError::InvalidText)));
         let text = documents.take_text(id).unwrap();
         assert_eq!(text, "caf\u{439}\n");
-        assert!(!documents.save(id, text.as_bytes()).unwrap());
+        assert!(!documents.save(id, text.as_bytes(), false).unwrap());
         assert_eq!(fs::read(&path).unwrap(), original);
 
         // If the file is gone, the open document stays usable.
         fs::remove_file(&path).unwrap();
         assert!(documents.reopen_as(id, Charset::named("UTF-8", false).unwrap()).is_err());
         fs::write(&path, original).unwrap();
-        assert!(documents.save(id, "ok\n".as_bytes()).unwrap());
+        assert!(documents.save(id, "ok\n".as_bytes(), false).unwrap());
     }
 
     #[test]
@@ -814,7 +1278,7 @@ mod tests {
         let documents = documents();
         let info = documents.create("Untitled".into());
         assert_eq!((info.name.as_str(), info.encoding, info.is_new), ("Untitled", Some("UTF-8"), true));
-        assert!(matches!(documents.save(info.id, b"one\n"), Err(AppError::Unnamed)));
+        assert!(matches!(documents.save(info.id, b"one\n", false), Err(AppError::Unnamed)));
         assert_eq!(documents.save_as_suggestion(info.id).unwrap(), (None, "Untitled.txt".into()));
 
         // The encoding can be chosen before there is a file.
@@ -825,8 +1289,8 @@ mod tests {
         assert_eq!((info.name.as_str(), info.converted, info.is_new), ("notes.md", false, false));
         assert_eq!(fs::read(&path).unwrap(), b"\xEF\xBB\xBFone\n");
 
-        assert!(!documents.save(info.id, b"one\n").unwrap());
-        assert!(documents.save(info.id, b"two\n").unwrap());
+        assert!(!documents.save(info.id, b"one\n", false).unwrap());
+        assert!(documents.save(info.id, b"two\n", false).unwrap());
         assert_eq!(fs::read(&path).unwrap(), b"\xEF\xBB\xBFtwo\n");
     }
 
@@ -842,7 +1306,7 @@ mod tests {
             (Some(dir.path().to_path_buf()), "file.txt".into())
         );
         documents.save_as(id, &other, b"new\n").unwrap();
-        assert!(documents.save(id, b"newer\n").unwrap());
+        assert!(documents.save(id, b"newer\n", false).unwrap());
         assert_eq!(fs::read(&path).unwrap(), b"old\n");
         assert_eq!(fs::read(&other).unwrap(), b"newer\n");
     }
@@ -853,14 +1317,14 @@ mod tests {
         let documents = documents();
         let id = open_in_editor(&documents, &path);
         fs::write(&path, "theirs\n").unwrap();
-        assert!(matches!(documents.save(id, b"mine\n"), Err(AppError::ChangedOnDisk { .. })));
+        assert!(matches!(documents.save(id, b"mine\n", false), Err(AppError::ChangedOnDisk { .. })));
         documents.save_as(id, &path, b"mine\n").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"mine\n");
 
         fs::remove_file(&path).unwrap();
-        assert!(matches!(documents.save(id, b"two\n"), Err(AppError::Missing { .. })));
+        assert!(matches!(documents.save(id, b"two\n", false), Err(AppError::Missing { .. })));
         documents.save_as(id, &path, b"two\n").unwrap();
-        assert!(!documents.save(id, b"two\n").unwrap());
+        assert!(!documents.save(id, b"two\n", false).unwrap());
     }
 
     #[test]
@@ -870,7 +1334,7 @@ mod tests {
         let id = open_in_editor(&documents, &path);
         let nowhere = dir.path().join("no-such-folder").join("file.txt");
         assert!(matches!(documents.save_as(id, &nowhere, b"two\n"), Err(AppError::Create { .. })));
-        assert!(documents.save(id, b"three\n").unwrap());
+        assert!(documents.save(id, b"three\n", false).unwrap());
         assert_eq!(fs::read(&path).unwrap(), b"three\n");
     }
 
@@ -905,12 +1369,12 @@ mod tests {
         assert!(has_file_text && problem.is_none() && info.converted);
         assert_eq!((info.encoding, info.bom), (Some("UTF-16LE"), true));
         // Nothing may be saved until the editor has both texts.
-        assert!(matches!(after.save(info.id, b"x"), Err(AppError::InvalidText)));
+        assert!(matches!(after.save(info.id, b"x", false), Err(AppError::InvalidText)));
         assert_eq!(after.take_text(info.id).unwrap(), "caf\u{e9}\r\n");
-        assert!(matches!(after.save(info.id, b"x"), Err(AppError::InvalidText)));
+        assert!(matches!(after.save(info.id, b"x", false), Err(AppError::InvalidText)));
         assert_eq!(after.take_draft(info.id).unwrap(), "tea\r\n");
         assert_eq!(fs::read(&path).unwrap(), "caf\u{e9}\r\n".as_bytes());
-        assert!(after.save(info.id, b"a\r\n").unwrap());
+        assert!(after.save(info.id, b"a\r\n", false).unwrap());
         assert_eq!(fs::read(&path).unwrap(), b"\xFF\xFEa\0\r\0\n\0");
     }
 
@@ -923,14 +1387,14 @@ mod tests {
 
         let (after, restored) = restart(&before.saved(info.id).unwrap(), Some("mine\n"));
         let Restored { info, problem, .. } = restored.unwrap();
-        assert!(matches!(problem, Some(AppError::DraftConflict { .. })), "{problem:?}");
+        assert!(problem.is_none() && changed(&after, info.id).is_some(), "{problem:?}");
         assert_eq!(after.take_text(info.id).unwrap(), "newer\n");
         assert_eq!(after.take_draft(info.id).unwrap(), "mine\n");
-        assert!(matches!(after.save(info.id, b"mine\n"), Err(AppError::ChangedOnDisk { .. })));
+        assert!(matches!(after.save(info.id, b"mine\n", false), Err(AppError::ChangedOnDisk { .. })));
         assert_eq!(fs::read(&path).unwrap(), b"newer\n");
         // Undoing all changes leaves the text that is on disk, and that is no conflict.
-        assert!(!after.save(info.id, b"newer\n").unwrap());
-        assert!(after.save(info.id, b"mine\n").unwrap());
+        assert!(!after.save(info.id, b"newer\n", false).unwrap());
+        assert!(after.save(info.id, b"mine\n", false).unwrap());
     }
 
     #[test]
@@ -940,7 +1404,7 @@ mod tests {
         let info = before.open(&path).unwrap();
         let saved = before.saved(info.id).unwrap();
         before.take_text(info.id).unwrap();
-        before.save(info.id, b"mine\n").unwrap();
+        before.save(info.id, b"mine\n", false).unwrap();
 
         let (_after, restored) = restart(&saved, Some("mine\n"));
         assert!(restored.unwrap().problem.is_none());
@@ -967,7 +1431,7 @@ mod tests {
             assert!(name == "file.txt" && !reason.is_empty() && reason.contains(expected), "{reason}");
             assert!(!has_file_text && !info.is_new && info.folder.is_some());
             assert_eq!(after.take_draft(info.id).unwrap(), "mine\n");
-            assert!(after.save(info.id, b"mine\n").is_err());
+            assert!(after.save(info.id, b"mine\n", false).is_err());
 
             let copy = dir.path().join("copy.txt");
             let bytes = after.encode(info.id, b"mine\n").unwrap();
@@ -1014,7 +1478,7 @@ mod tests {
         // A crash now must not make a difference.
         assert_eq!(serde_json::to_string(&after.saved(info.id).unwrap()).unwrap(), expected);
         // The editor shows nothing yet, and that must never get into the file.
-        assert!(matches!(after.save(info.id, b""), Err(AppError::InvalidText)));
+        assert!(matches!(after.save(info.id, b"", false), Err(AppError::InvalidText)));
         assert!(matches!(after.encode(info.id, b""), Err(AppError::InvalidText)));
         assert!(after.take_text(info.id).is_err());
 
@@ -1046,7 +1510,7 @@ mod tests {
         let restored = after.load(id, Unsaved::None).unwrap();
         assert!(restored.info.id == id && restored.problem.is_none());
         assert_eq!(after.take_text(id).unwrap(), "newer\n");
-        assert!(after.save(id, b"mine\n").unwrap());
+        assert!(after.save(id, b"mine\n", false).unwrap());
     }
 
     #[test]
@@ -1064,9 +1528,9 @@ mod tests {
 
             fs::write(&path, back).unwrap();
             let again = after.load(id, Unsaved::InEditor).unwrap();
-            assert_eq!(matches!(again.problem, Some(AppError::DraftConflict { .. })), is_newer);
+            assert_eq!((again.problem.is_none(), changed(&after, id).is_some()), (true, is_newer));
             assert_eq!(after.take_text(id).unwrap(), back);
-            assert_eq!(after.save(id, b"mine\n").is_ok(), !is_newer);
+            assert_eq!(after.save(id, b"mine\n", false).is_ok(), !is_newer);
         }
     }
 
@@ -1095,7 +1559,7 @@ mod tests {
         assert_eq!(documents.open_built_in("Licenses", "one\ntwo\n").id, info.id);
 
         let utf_8 = Charset::named("UTF-8", true).unwrap();
-        assert!(matches!(documents.save(info.id, b"new"), Err(AppError::ReadOnly { .. })));
+        assert!(matches!(documents.save(info.id, b"new", false), Err(AppError::ReadOnly { .. })));
         assert!(matches!(documents.encode(info.id, b"new"), Err(AppError::ReadOnly { .. })));
         assert!(matches!(documents.convert(info.id, utf_8), Err(AppError::ReadOnly { .. })));
 
@@ -1111,7 +1575,7 @@ mod tests {
         let detour = dir.path().join("..").join(dir.path().file_name().unwrap()).join("file.txt");
         assert_eq!(documents.open(&detour).unwrap().id, id);
         // Still after a save, which puts another file in its place.
-        documents.save(id, b"two\n").unwrap();
+        documents.save(id, b"two\n", false).unwrap();
         assert_eq!(documents.open(&path).unwrap().id, id);
         #[cfg(windows)]
         assert_eq!(documents.open(&dir.path().join("FILE.TXT")).unwrap().id, id);
@@ -1166,7 +1630,7 @@ mod tests {
         let documents = documents();
         let id = documents.open(&path).unwrap().id;
         documents.close(id);
-        assert!(matches!(documents.save(id, b"two\n"), Err(AppError::NotOpen)));
+        assert!(matches!(documents.save(id, b"two\n", false), Err(AppError::NotOpen)));
         assert!(matches!(documents.take_text(id), Err(AppError::NotOpen)));
     }
 }

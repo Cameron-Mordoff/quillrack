@@ -35,13 +35,22 @@ pub enum AppError {
     Displaced { name: String, kept_at: PathBuf, source: io::Error },
 
     #[error(
-        "\"{name}\" changed on disk after you opened it, so it was not saved. \
-         Use Save As to keep your version, or open the file again."
+        "\"{name}\" was changed by another program, so it was not saved. Choose above the text which \
+         version to keep, or use Save As to keep both."
     )]
     ChangedOnDisk { name: String },
 
-    #[error("\"{name}\" was moved or deleted after you opened it, so it was not saved. Use Save As.")]
+    #[error("\"{name}\" was changed once more. Please choose again.")]
+    ChangedAgain { name: String },
+
+    #[error("\"{name}\" was deleted or moved, so it was not saved. Use Save As to choose another place.")]
     Missing { name: String },
+
+    #[error(
+        "\"{name}\" was not saved, because its folder cannot be found. Try again when its drive is \
+         connected, or use Save As to choose another place."
+    )]
+    MissingFolder { name: String },
 
     #[error(
         "\"{name}\" was not saved. The character on line {line}, column {column} does not exist in \
@@ -70,11 +79,6 @@ pub enum AppError {
     #[error("The unsaved text of \"{name}\" is damaged. It is kept at {}", kept_at.display())]
     DamagedDraft { name: String, kept_at: PathBuf },
 
-    #[error(
-        "\"{name}\" changed on disk in the meantime. The tab has your unsaved text. Use Save As to keep both."
-    )]
-    DraftConflict { name: String },
-
     #[error("The tab has your unsaved text, but \"{name}\" itself could not be read: {reason}")]
     DraftOnly { name: String, reason: String },
 }
@@ -91,7 +95,9 @@ impl AppError {
             Self::Unnamed => "unnamed",
             Self::Displaced { .. } => "displaced",
             Self::ChangedOnDisk { .. } => "changedOnDisk",
+            Self::ChangedAgain { .. } => "changedAgain",
             Self::Missing { .. } => "missing",
+            Self::MissingFolder { .. } => "missingFolder",
             Self::Unmappable { .. } => "unmappable",
             Self::UnknownEncoding => "unknownEncoding",
             Self::ReadOnly { .. } => "readOnly",
@@ -100,7 +106,6 @@ impl AppError {
             Self::Unprotected { .. } => "unprotected",
             Self::DamagedSession { .. } => "damagedSession",
             Self::DamagedDraft { .. } => "damagedDraft",
-            Self::DraftConflict { .. } => "draftConflict",
             Self::DraftOnly { .. } => "draftOnly",
         }
     }

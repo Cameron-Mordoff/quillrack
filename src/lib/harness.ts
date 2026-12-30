@@ -19,6 +19,8 @@ type Scenario =
    * `parseAhead` finishes parsing the whole file before typing starts.
    */
   | { kind: 'typing'; files: [string]; pace: number; parseAhead: boolean }
+  /** Another program adds a line to an open file, a few times. */
+  | { kind: 'reload'; files: [string] }
   | { kind: 'roundtrip'; files: string[] }
   /** `saveAs` holds what to answer in each save dialog, in order. An empty answer cancels. */
   | { kind: 'saveAs'; files: [string]; saveAs: string[] }
@@ -33,7 +35,7 @@ type Scenario =
    */
   | { kind: 'append'; files: [string]; line: string; pause: number; copy?: boolean };
 
-/** For scripts/e2e-recovery.mjs and e2e-session.mjs. All of them report the tabs that came back. */
+/** For the other e2e scripts. All of them report the tabs that came back. */
 type RecoveryScenario =
   | { kind: 'restored' }
   /** Goes on typing until the app is stopped. If no tabs came back, it opens the files first. */
@@ -58,6 +60,15 @@ type Step =
   /** Moves the window: x, y, width, height and whether it is maximized. */
   | { place: WindowPlace }
   | { wait: number }
+  /** Another program writes a file, or deletes it. `had` is the name to report the old contents under. */
+  | { write: string; text: string | number[] | null; had?: string }
+  /**
+   * Waits until all of this can be seen, as part of a longer text. Empty means nothing is shown there.
+   * `byTimer` waits for the next regular check instead of asking for one.
+   */
+  | { until: Partial<Record<'text' | 'notice' | 'message', string>>; byTimer?: boolean }
+  /** Types while another program changes the file, this many times. */
+  | { race: string; rounds: number }
   /** Reports what the user would see, under this name. */
   | { look: string }
   /** The system closes the window. `hang` keeps the page busy forever, so it cannot answer. */
@@ -498,6 +509,7 @@ function look() {
     edited: workspace.tabs.filter((tab) => tab.edited).map((tab) => tab.file.name),
     pinned: document.querySelectorAll('.tab.pinned .pin').length,
     text: state.doc.length > 1000 ? state.doc.length : state.doc.toString(),
+    encoding: workspace.active.file.encoding,
     readOnly: state.readOnly,
     cursor: state.doc.lineAt(state.selection.main.head).number,
     top: state.doc.lineAt(top.from).number,
@@ -552,8 +564,87 @@ async function keepTyping(): Promise<void> {
   }
 }
 
+const write = (name: string, text: string | number[] | null) => {
+  const bytes = typeof text === 'string' ? [...new TextEncoder().encode(text)] : text;
+  return invoke<string | null>('harness_write', { name, bytes });
+};
+
+/** As if the user came back to the window. Then the app looks at the files at once. */
+const comeBack = () => void window.dispatchEvent(new Event('focus'));
+
+/** How long it takes until a new line at the end shows up, and for how long nothing else can happen. */
+async function measureReload(name: string): Promise<object> {
+  await openFile(name);
+  const [shown, blocked]: [number[], number[]] = [[], []];
+  const begin = performance.now();
+  for (let round = 0; ; round++) {
+    const { length } = editor().state.doc;
+    await invoke('harness_append', { name, line: `added ${round}` });
+    const start = performance.now();
+    let last = start;
+    let longest = 0;
+    while (editor().state.doc.length === length) {
+      if (last - start > 60_000) throw new Error('The file was not reloaded');
+      comeBack(); // Does nothing while the app leaves the file alone after the last reload.
+      await task();
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+    }
+    shown.push(last - start);
+    blocked.push(longest);
+    const rest = 11 * (last - start);
+    if (round === 9 || last - begin + rest > 30_000) break;
+    // So that the next round measures only the reload, and not the rest before it.
+    await task(rest);
+  }
+  return { rounds: shown.length, shown: summary(shown), blocked: summary(blocked) };
+}
+
+/** Whatever happens first, a typed character is never lost, and the file is never overwritten. */
+async function race(name: string, rounds: number): Promise<object> {
+  let reloaded = 0;
+  for (let round = 0; round < rounds; round++) {
+    const before = editor().state.doc.toString();
+    const theirs = `version ${round}\n`;
+    await task(200); // After a reload, the app leaves a file alone for a moment.
+    await write(name, theirs);
+    comeBack();
+    // Half of the time at once, which is before the reload.
+    await task(round % 2 ? 0 : Math.random() * 25);
+    append('!');
+    const isSettled = () => text('.notice span') !== '' || editor().state.doc.toString() === `${theirs}!`;
+    for (const end = performance.now() + 10_000; !isSettled() && performance.now() < end; await task(20)) comeBack();
+    const now = editor().state.doc.toString();
+    if (now === `${theirs}!`) reloaded++;
+    else if (now !== `${before}!`) throw new Error(`Typing was lost: ${JSON.stringify([before, theirs, now])}`);
+    // Back to a tab without unsaved changes.
+    if (now === `${theirs}!`) await command('edit.undo');
+    else await command('notice.reload');
+    await until(() => editor().state.doc.toString() === theirs && !app.workspace.active.edited, 'the reload', 10);
+    await idle();
+  }
+  return { race: { rounds, reloaded } };
+}
+
 async function sessionStep(step: Step): Promise<object> {
   const { workspace } = app;
+  if ('write' in step) {
+    const before = await write(step.write, step.text);
+    return step.had ? { [step.had]: before } : {};
+  }
+  if ('race' in step) return race(step.race, step.rounds);
+  if ('until' in step) {
+    const wanted = Object.entries(step.until) as ['text' | 'notice' | 'message', string][];
+    const isThere = () => {
+      const now = look();
+      return wanted.every(([where, part]) => (part ? String(now[where]).includes(part) : !now[where]));
+    };
+    for (const end = performance.now() + 10_000; !isThere(); await task(100)) {
+      if (performance.now() > end) throw new Error(`Expected ${JSON.stringify(step.until)}: ${JSON.stringify(look())}`);
+      if (!step.byTimer) comeBack();
+    }
+  }
   if ('command' in step) await command(step.command);
   if ('show' in step) {
     const tab = workspace.tabs.find(({ file }) => file.name === step.show);
@@ -662,6 +753,8 @@ async function run(scenario: Scenario | RecoveryScenario): Promise<object> {
   }
 
   if (scenario.kind === 'tabs') return testTabs();
+
+  if (scenario.kind === 'reload') return measureReload(scenario.files[0]);
 
   if (scenario.kind !== 'open' && scenario.kind !== 'typing') return testRecovery(scenario);
 
