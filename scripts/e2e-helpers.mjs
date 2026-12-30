@@ -18,17 +18,19 @@ export function equal(got, wanted, what) {
 /** Runs all tests, or the chosen ones. One that fails does not stop the others, so one run shows every problem. */
 export async function runTests(tests, { chosen = [], prefix = '' } = {}) {
   const failed = [];
+  let passed = 0;
   for (const [name, test] of Object.entries(tests)) {
     if (chosen.length && !chosen.includes(name)) continue;
     try {
       await test();
       console.log(`ok  ${prefix}${name}`);
+      passed++;
     } catch (error) {
       failed.push(name);
       console.error(`FAILED  ${prefix}${name}:`, error);
     }
   }
-  if (!failed.length) return;
+  if (!failed.length) return console.log(`\nRESULT: all ${passed} passed\n`);
   console.error(`\nRESULT: ${failed.length} FAILED: ${prefix}${failed.join(', ')}`);
   process.exit(1);
 }

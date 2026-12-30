@@ -53,7 +53,6 @@ Every mistake is reported with its line, and the file is never overwritten while
 
 ## Not covered
 
-- **macOS:** nothing of this has run there yet.
 - **Restarting Windows without recovery:** not tested. Expect unsaved text to be lost.
 - **Installed fonts:** a page cannot ask for a list, so the window suggests well-known ones that are there. Any other name can be typed.
 - **The Microsoft Store version** may get a private copy of the folder (trap 14 in the handoff).

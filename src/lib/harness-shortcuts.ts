@@ -4,8 +4,11 @@ import { isMac, keyParts, type CommandRegistry, type Source } from '../shared/co
 
 const KEY_CODES: Record<string, number> = { Tab: 9, PageUp: 33, PageDown: 34, F3: 114, ',': 188 };
 const OUTSIDE = 'select[aria-label="Encoding"]';
-/** In a sentence, "press CTRL+, once" looks like Ctrl and the plus key. */
-const SPOKEN: Record<string, string> = { Mod: isMac ? 'CMD' : 'CTRL', ',': 'COMMA' };
+/** The names on the keys. In a sentence, "press CTRL+, once" looks like Ctrl and the plus key. */
+const SPOKEN: Record<string, string> = {
+  ...(isMac ? { Mod: 'CMD', Ctrl: 'CONTROL', Alt: 'OPTION' } : { Mod: 'CTRL' }),
+  ',': 'COMMA',
+};
 
 interface Step {
   /** A shortcut in CodeMirror's notation, or a place in the menu. */
