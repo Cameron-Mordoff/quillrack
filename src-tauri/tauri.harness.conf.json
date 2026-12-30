@@ -19,7 +19,9 @@
             "allow-harness-place",
             "allow-harness-write",
             "allow-harness-append",
-            "allow-harness-checked"
+            "allow-harness-checked",
+            "allow-harness-drop",
+            "allow-harness-submenu"
           ]
         }
       ]

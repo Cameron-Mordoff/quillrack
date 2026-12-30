@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves that the app can open, save and reopen a file inside the macOS App Sandbox.
 #
-#   npm run mac:sandbox             You pick the test file in the real open dialog.
+#   npm run mac:sandbox             You pick the test file in the real open dialog, and drop another one later.
 #   npm run mac:sandbox -- --auto   For CI. An entitlement grants the one test file instead.
 #
 # It only ever touches a test file that it makes in a new folder in your home folder.
@@ -73,6 +73,8 @@ launch() {
 
 # Usage: append <word> [pause in ms] [true for Save As, which then opens the first file again]
 append() { printf '{"kind":"append","files":["%s"],"line":"# %s","pause":%s,"copy":%s}' "$name" "$1" "${2:-0}" "${3:-false}"; }
+# Usage: append_from <drop or recent> <word>
+append_from() { printf '{"kind":"append","files":["%s"],"line":"# %s","pause":0,"from":"%s"}' "$name" "$2" "$1"; }
 saved() { grep -q '"message":"Saved"' "$out"; }
 # Without the quarantine mark, which macOS adds to every file that a sandboxed app saves.
 attributes() { xattr "$file" | grep -v '^com.apple.quarantine$' | sort | tr '\n' ' '; }
@@ -186,7 +188,29 @@ contains "the app saved the deleted file" '"message":"Saved"'
 check "the file is back" "$(cat "$file" 2>&1)" "$text"
 chmod 750 "$file"
 
-echo "9. For information"
+echo "9. A file that is dropped on the window"
+if [ "$pick" = dialog ]; then
+  first=$file first_name=$name
+  file="$work/quillrack-drop-$run.sh"
+  name=$(basename "$file")
+  printf '%s\n' "$text" >"$file"
+  echo "      >>> Finder shows a file in a moment. Drag it onto the text in the Quillrack window: $name"
+  (sleep 3 && open -R "$file") &
+  launch "$(append_from drop dropped)" 320 || true
+  contains "the sandbox did not allow the file before" '^HARNESS before=denied'
+  contains "the app saved the file" '"message":"Saved"'
+  check "contents" "$(cat "$file")" "$text"$'\n# dropped'
+  # Now only the list of recent files knows about it.
+  launch "$(append_from recent recent)" 40 || true
+  contains "the sandbox had forgotten the file" '^HARNESS before=denied'
+  contains "the app saved it again after a restart, as a recent file" '"message":"Saved"'
+  check "contents" "$(cat "$file")" "$text"$'\n# dropped\n# recent'
+  file=$first name=$first_name
+else
+  echo "INFO  not tested, because nobody is there to drop a file"
+fi
+
+echo "10. For information"
 buddy 'Set :CFBundleVersion 9.9.9' "$copy/Contents/Info.plist"
 sign main
 launch "$(append rebuilt)" 30 || true

@@ -42,7 +42,9 @@ import {
   newDocument,
   openBackups,
   openDocuments,
+  openDropped,
   openLicenses,
+  openRecent,
   openSettings,
   quit,
   quitting,
@@ -63,6 +65,7 @@ import {
 import { COLOR_LIMIT, type Language } from '../languages/list';
 import { DiskWatch } from './disk-watch';
 import { untitledName } from './names';
+import type { Recent } from './recent';
 import { Recovery } from './recovery';
 import { Tab, type Notice } from './tab.svelte';
 
@@ -101,6 +104,8 @@ export class Workspace {
   /** The shortcuts, and what the settings say about the editor. */
   #preferences: Extension = [];
   #running: Promise<void> = Promise.resolve();
+  /** What had the focus when the file operation began. */
+  #focusBefore: Element | null = null;
   #leaving = false;
   #isWrittenDown = $state(false);
   /** The last message that another one may replace at any time. */
@@ -109,9 +114,12 @@ export class Workspace {
   #reloaded = { names: new Set<string>(), at: 0 };
   /** Takes the place of the last tab. Kept for the next time if the user cancels. */
   #spare?: DocumentInfo;
+  /** Files were dropped while something else was going on. */
+  #isDropWaiting = false;
 
   readonly #start: Start;
   readonly #settings: Settings;
+  readonly #recent: Recent;
   /** What `tellAboutSettings` said last. */
   #settingsProblem = '';
   readonly recovery = new Recovery(
@@ -136,9 +144,10 @@ export class Workspace {
     (tab, onDisk) => this.#found(tab, onDisk),
   );
 
-  constructor(start: Start, settings: Settings) {
+  constructor(start: Start, settings: Settings, recent: Recent) {
     this.#start = start;
     this.#settings = settings;
+    this.#recent = recent;
     const state = createState();
     const tabs = start.tabs.map((tab) => Tab.from(tab, state));
     const active = tabs[start.active];
@@ -368,6 +377,7 @@ export class Workspace {
   #run(action: () => Promise<void>): Promise<void> {
     if (this.busy) return Promise.resolve();
     this.busy = true;
+    this.#focusBefore = document.activeElement;
     this.#clearMessage();
     const run = async () => {
       try {
@@ -381,6 +391,12 @@ export class Workspace {
       }
     };
     return (this.#running = run());
+  }
+
+  /** Unless the user went to a field while a file was opened. What they type there must not end up in the file. */
+  #takeFocus(): void {
+    if (this.busy && isInTextField() && document.activeElement !== this.#focusBefore) return;
+    this.#view.focus();
   }
 
   #clearMessage(): void {
@@ -402,7 +418,7 @@ export class Workspace {
       this.#show(tab);
       if (!this.busy) this.#clearMessage();
     }
-    this.#view.focus();
+    this.#takeFocus();
   }
 
   /** Takes over what only the editor knows about the active tab. */
@@ -416,7 +432,7 @@ export class Workspace {
   #show(tab: Tab): void {
     this.active = tab;
     this.#display(tab);
-    this.#view.focus();
+    this.#takeFocus();
     performance.mark('open:shown');
     // If it was tried before, the user decides when to try again.
     if (tab.isWaiting && !tab.notice) void this.#load(tab);
@@ -481,7 +497,34 @@ export class Workspace {
     performance.mark('open:info');
     for (const info of documents) await this.#open(info);
     this.message = failed.map(errorMessage).join(' ');
+    void this.#recent.refresh();
   }
+
+  /** What was dropped on the window. Waits for a running file operation instead of ignoring the user. */
+  openDropped = async () => {
+    if (this.#isDropWaiting) return;
+    this.#isDropWaiting = true;
+    while (this.busy) await this.#running;
+    this.#isDropWaiting = false;
+    await this.#run(async () => this.#openAll(await openDropped()));
+  };
+
+  /** `id` is the one in the list of recent files. */
+  openRecent = (id: number) =>
+    this.#run(async () => {
+      try {
+        await this.#open(await openRecent(id));
+      } finally {
+        // A file that is gone has left the list.
+        void this.#recent.refresh();
+      }
+    });
+
+  clearRecent = () =>
+    this.#run(async () => {
+      await this.#recent.clear();
+      this.message = 'The list of recent files is empty now.';
+    });
 
   /** The settings can also be changed as a text. */
   openSettingsFile = () =>
@@ -495,8 +538,9 @@ export class Workspace {
   reopenClosed = () =>
     this.#run(async () => {
       const info = await reopenClosedDocument();
-      if (info) await this.#open(info);
-      else this.message = 'There is no closed file to reopen.';
+      if (!info) this.message = 'There is no closed file to reopen.';
+      else await this.#open(info);
+      void this.#recent.refresh();
     });
 
   async #open(info: DocumentInfo): Promise<void> {
@@ -934,6 +978,7 @@ export class Workspace {
     if (!info) return false;
     this.#markSaved(tab, current, info);
     this.message = this.#passing = 'Saved';
+    void this.#recent.refresh();
     return true;
   }
 

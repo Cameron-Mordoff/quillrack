@@ -2,6 +2,7 @@ mod error;
 mod files;
 #[cfg(feature = "harness")]
 mod harness;
+mod recent;
 mod session;
 mod settings;
 mod shared;
@@ -15,6 +16,12 @@ use shared::menu;
 #[tauri::command]
 fn set_menu(app: AppHandle, menu: Vec<menu::MenuEntry>, ran: Channel<String>) -> Result<(), String> {
     menu::show(&app, &menu, ran).map_err(|error| error.to_string())
+}
+
+/// For a submenu that has an ID.
+#[tauri::command]
+fn set_menu_items(app: AppHandle, id: &str, items: Vec<menu::MenuEntry>) -> Result<(), String> {
+    menu::refill(&app, id, &items).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -36,6 +43,7 @@ pub fn run() {
     let result = builder
         .plugin(tauri_plugin_dialog::init())
         .manage(menu::MenuListener::default())
+        .manage(files::Dropped::default())
         .manage(window::Unsaved::default())
         .manage(window::Asked::default())
         .manage(window::Crashes::default())
@@ -51,6 +59,7 @@ pub fn run() {
                 shared::file_access::platform(data.join("backups")),
             ));
             app.manage(session::Session::new(data.join("session")));
+            app.manage(recent::Recent::new(data.join("recent.json")));
             app.manage(shared::window_place::WindowPlace::new(data.join("window.json")));
             // Not left to Tauri, which would open the window before `Documents` exists.
             for window in &app.config().app.windows {
@@ -63,10 +72,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             session::start,
             set_menu,
+            set_menu_items,
             check_menu_item,
             files::new_document,
             files::open_licenses,
             files::open_documents,
+            files::open_dropped,
             files::reopen_closed_document,
             files::read_document,
             files::save_document,
@@ -85,6 +96,10 @@ pub fn run() {
             session::read_draft,
             session::save_draft,
             session::save_session,
+            recent::read_recent,
+            recent::open_recent,
+            recent::clear_recent_files,
+            recent::note_command,
             settings::read_settings,
             settings::save_settings,
             settings::open_settings,
@@ -108,6 +123,10 @@ pub fn run() {
             harness::harness_append,
             #[cfg(feature = "harness")]
             harness::harness_checked,
+            #[cfg(feature = "harness")]
+            harness::harness_drop,
+            #[cfg(feature = "harness")]
+            harness::harness_submenu,
         ])
         .build(tauri::generate_context!());
 

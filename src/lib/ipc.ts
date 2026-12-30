@@ -126,6 +126,35 @@ export interface Opened {
 /** Shows the system open dialog. Both lists are empty if the user cancels. */
 export const openDocuments = () => invoke<Opened>('open_documents');
 
+/** Opens what was dropped on the window. */
+export const openDropped = () => invoke<Opened>('open_dropped');
+
+/** Mirrors ShownFile in src-tauri/src/recent.rs. */
+export interface RecentFile {
+  /** The same until the app ends. */
+  id: number;
+  name: string;
+  /** Only to show it. */
+  folder: string;
+}
+
+/** The last one comes first in both. */
+export interface RecentLists {
+  files: RecentFile[];
+  /** The IDs of commands. */
+  commands: string[];
+}
+
+export const readRecent = () => invoke<RecentLists>('read_recent');
+
+/** Like `openDocuments`, for one file. If it was deleted, it leaves the list. */
+export const openRecent = (id: number) => invoke<DocumentInfo>('open_recent', { id });
+
+export const clearRecentFiles = () => invoke<void>('clear_recent_files');
+
+/** Remembers a command that was picked in the palette. */
+export const noteCommand = (id: string) => invoke<void>('note_command', { id });
+
 /** Opens the file that was closed last. Resolves to null if there is none. */
 export const reopenClosedDocument = () => invoke<DocumentInfo | null>('reopen_closed_document');
 
@@ -222,6 +251,9 @@ export const quitting = () => invoke<void>('quitting');
 /** Shows the native menu. `ran` gets the ID of each command that is picked in it. */
 export const setMenu = (menu: MenuEntry[], ran: (id: string) => void) =>
   invoke<void>('set_menu', { menu, ran: new Channel(ran) });
+
+/** Replaces the items of the submenu with this ID. */
+export const setMenuItems = (id: string, items: MenuEntry[]) => invoke<void>('set_menu_items', { id, items });
 
 /** Shows or removes the check mark of a command in the menu. */
 export const checkMenuItem = (id: string, checked: boolean) => invoke<void>('check_menu_item', { id, checked });

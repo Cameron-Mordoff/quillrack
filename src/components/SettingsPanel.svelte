@@ -174,7 +174,7 @@
 
   <section>
     <h3>Shortcuts</h3>
-    <p>To change one, add its name to "shortcuts" in the settings file, such as <code>"tab.pin": "Ctrl+Shift+P"</code>.</p>
+    <p>To change one, add its name to "shortcuts" in the settings file, such as <code>"tab.pin": "Ctrl+Shift+Y"</code>.</p>
     <button class="open" onclick={() => commands.run('app.openSettingsFile', 'page')}>Open Settings File</button>
     <details>
       <summary>All commands</summary>

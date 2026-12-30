@@ -12,6 +12,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::{
     error::AppError,
     files::{Answer, DocumentInfo, Documents, Opened},
+    shared::menu,
 };
 
 /// Set by scripts/harness.mjs: a temp folder that holds copies of the test files.
@@ -144,9 +145,21 @@ pub fn data_folder(usual: PathBuf) -> PathBuf {
     usual
 }
 
+/// The same limits as `open`, for files that someone drops on the window during a test.
+pub fn may_drop(path: &Path) -> bool {
+    match (env::var_os(DIR), env::var_os(ONLY)) {
+        (Some(dir), _) => path.starts_with(dir),
+        (None, Some(only)) => path.file_name() == Path::new(&only).file_name(),
+        (None, None) => true,
+    }
+}
+
 /// What to run, as JSON. The scripts set it.
 #[tauri::command]
 pub fn harness_scenario() -> Option<String> {
+    if let Some(only) = env::var_os(ONLY) {
+        println!("HARNESS before={}", outcome(fs::read(only).map(drop)));
+    }
     env::var("QUILLRACK_HARNESS_SCENARIO").ok()
 }
 
@@ -224,6 +237,30 @@ pub fn harness_checked(app: AppHandle) -> Vec<String> {
         items.into_iter().flat_map(of).collect()
     }
     checked(app.menu().and_then(|menu| menu.items().ok()).unwrap_or_default())
+}
+
+/// Drops files or folders from the test folder on the window, as if the system had said so.
+#[tauri::command(async)]
+pub fn harness_drop(names: Vec<String>, app: AppHandle) -> Result<(), String> {
+    let dir = env::var_os(DIR).map(PathBuf::from).ok_or("Not a test")?;
+    let paths: Vec<_> = names.iter().filter(|name| is_plain_name(name)).map(|name| dir.join(name)).collect();
+    crate::window::open_dropped(&app, &paths);
+    Ok(())
+}
+
+/// The titles in a submenu.
+#[tauri::command]
+pub fn harness_submenu(id: &str, app: AppHandle) -> Result<Vec<String>, String> {
+    let titles = || {
+        let Some(menu) = app.menu() else { return Ok(vec![]) };
+        let Some(MenuItemKind::Submenu(submenu)) = menu::find(menu.items()?, id)? else { return Ok(vec![]) };
+        let items = submenu.items()?.into_iter().filter_map(|item| match item {
+            MenuItemKind::MenuItem(item) => Some(item.text()),
+            _ => None,
+        });
+        items.collect::<tauri::Result<_>>()
+    };
+    titles().map_err(|error| error.to_string())
 }
 
 /// Adds a line to a file in the test folder, as a program does that writes a log.

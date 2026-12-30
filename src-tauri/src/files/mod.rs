@@ -4,7 +4,11 @@ mod charset;
 mod format;
 mod store;
 
-use std::path::{Path, PathBuf};
+use std::{
+    mem,
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -17,9 +21,9 @@ pub use format::LineEnding;
 pub use store::{DocumentInfo, Documents, Found, Restored, SavedDocument, Unsaved};
 
 use self::charset::Charset;
-use crate::error::AppError;
+use crate::{error::AppError, recent::Recent};
 
-/// The files of one open dialog. One that cannot be opened does not stop the others.
+/// Several files at once. One that cannot be opened does not stop the others.
 #[derive(Default, Serialize)]
 pub struct Opened {
     documents: Vec<DocumentInfo>,
@@ -29,6 +33,11 @@ pub struct Opened {
 impl Opened {
     pub fn new(documents: &Documents, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
         paths.into_iter().map(|path| documents.open(path.as_ref())).collect()
+    }
+
+    fn noted(self, recent: &Recent, documents: &Documents) -> Self {
+        recent.add(documents, self.documents.iter().map(|info| info.id));
+        self
     }
 }
 
@@ -80,20 +89,55 @@ pub fn open_licenses(documents: State<'_, Documents>) -> DocumentInfo {
 
 /// Shows the system open dialog. Returns nothing to open if the user cancels.
 #[tauri::command(async)]
-pub fn open_documents(app: AppHandle, window: WebviewWindow, documents: State<'_, Documents>) -> Opened {
+pub fn open_documents(
+    app: AppHandle,
+    window: WebviewWindow,
+    documents: State<'_, Documents>,
+    recent: State<'_, Recent>,
+) -> Opened {
     #[cfg(feature = "harness")]
     if let Some(opened) = crate::harness::open(&app, &window, &documents) {
-        return opened;
+        return opened.noted(&recent, &documents);
     }
 
     let picked = app.dialog().file().set_parent(&window).blocking_pick_files().unwrap_or_default();
-    Opened::new(&documents, picked.into_iter().filter_map(|file| file.into_path().ok()))
+    let paths = picked.into_iter().filter_map(|file| file.into_path().ok());
+    Opened::new(&documents, paths).noted(&recent, &documents)
+}
+
+/// Files that were dropped on the window, until the page is ready for them. It never sees the paths.
+#[derive(Default)]
+pub struct Dropped(Mutex<Vec<PathBuf>>);
+
+impl Dropped {
+    pub fn add(&self, paths: &[PathBuf]) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(paths);
+    }
+
+    pub fn take(&self) -> Vec<PathBuf> {
+        mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Opens what was dropped since the last time.
+#[tauri::command(async)]
+pub fn open_dropped(
+    dropped: State<'_, Dropped>,
+    documents: State<'_, Documents>,
+    recent: State<'_, Recent>,
+) -> Opened {
+    Opened::new(&documents, dropped.take()).noted(&recent, &documents)
 }
 
 /// Opens the file that was closed last. Returns nothing if there is none.
 #[tauri::command(async)]
-pub fn reopen_closed_document(documents: State<'_, Documents>) -> Result<Option<DocumentInfo>, AppError> {
-    documents.reopen_closed()
+pub fn reopen_closed_document(
+    documents: State<'_, Documents>,
+    recent: State<'_, Recent>,
+) -> Result<Option<DocumentInfo>, AppError> {
+    let reopened = documents.reopen_closed()?;
+    recent.add(&documents, reopened.iter().map(|info| info.id));
+    Ok(reopened)
 }
 
 /// Hands over the text once, as UTF-8 without a BOM. Rust does not keep a second copy.
@@ -155,6 +199,7 @@ pub fn save_document_as(
     app: AppHandle,
     window: WebviewWindow,
     documents: State<'_, Documents>,
+    recent: State<'_, Recent>,
 ) -> Result<Option<DocumentInfo>, AppError> {
     let (id, text) = id_and_text(&request)?;
     let bytes = documents.encode(id, text)?;
@@ -169,7 +214,10 @@ pub fn save_document_as(
     #[cfg(feature = "harness")]
     let ask = |folder, name| crate::harness::save_as(ask).unwrap_or_else(|| ask(folder, name));
 
-    ask(folder, name).map(|path| documents.save_as(id, &path, &bytes)).transpose()
+    let Some(path) = ask(folder, name) else { return Ok(None) };
+    let info = documents.save_as(id, &path, &bytes)?;
+    recent.add(&documents, [id]);
+    Ok(Some(info))
 }
 
 #[derive(Serialize)]

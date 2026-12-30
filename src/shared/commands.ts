@@ -20,6 +20,8 @@ export interface Command {
   title: string;
   /** A shorter title for a menu or list that already says the rest. */
   label?: string;
+  /** Says more in a command palette, such as the folder of a file. */
+  detail?: string;
   /** In CodeMirror's notation, where `Mod` is Cmd on a Mac and Ctrl elsewhere. */
   key?: string;
   /** Replaces `key` on a Mac. Empty for no shortcut there. */
@@ -28,6 +30,8 @@ export interface Command {
   alsoKey?: string;
   /** For something that is on or off. The menu shows a check mark. */
   isOn?: () => boolean;
+  /** It makes sense only at certain moments, so neither the menu nor the palette has it. */
+  isHidden?: true;
   run: (source: Source) => void;
 }
 
@@ -36,8 +40,11 @@ export type MenuEntry =
   /** Something the system does itself, under its usual name unless there is a `title`. */
   | { kind: 'native'; item: NativeItem; title?: string }
   | { kind: 'separator' }
-  /** `&` marks the letter that opens it with Alt on Windows. `role` tells macOS what the menu is. */
-  | { kind: 'submenu'; title: string; items: MenuEntry[]; role?: 'window' | 'help' };
+  /**
+   * `&` marks the letter that opens it with Alt on Windows. `role` tells macOS what the menu is. One with
+   * an `id` can get other items later.
+   */
+  | { kind: 'submenu'; title: string; items: MenuEntry[]; role?: 'window' | 'help'; id?: string };
 
 /** Mirrors NativeItem in src-tauri/src/shared/menu.rs. */
 export type NativeItem =
@@ -59,6 +66,8 @@ export const defaultKey = ({ key, mac }: Command, isMac: boolean) => (isMac ? (m
 
 export class CommandRegistry {
   readonly #commands = new Map<string, Command>();
+  /** Commands that come and go, such as one for each recent file. They have no shortcuts. */
+  passing: readonly Command[] = [];
   readonly #mac: boolean;
   #customKeys: ReadonlyMap<string, string> = new Map();
   #keysChanged = () => {};
@@ -81,12 +90,17 @@ export class CommandRegistry {
     }
   }
 
+  find(id: string): Command | undefined {
+    return this.#commands.get(id) ?? this.passing.find((command) => command.id === id);
+  }
+
   get(id: string): Command {
-    const command = this.#commands.get(id);
+    const command = this.find(id);
     if (!command) throw new Error(`No command is called ${id}`);
     return command;
   }
 
+  /** Those that are always there. */
   all(): Command[] {
     return [...this.#commands.values()];
   }
@@ -147,6 +161,9 @@ export function accelerator(key: string): string {
     .map((part) => (part === 'Mod' ? 'CmdOrCtrl' : part.length === 1 ? part.toUpperCase() : part))
     .join('+');
 }
+
+/** For a title that is not ours. A menu would take `&` for the mark of a letter, and a tab for a shortcut. */
+export const menuText = (text: string) => text.replaceAll('&', '&&').replace(/\p{Cc}/gu, ' ');
 
 /** Macs show symbols in this order and without anything between them. */
 const MAC_SYMBOLS = { Ctrl: '\u2303', Alt: '\u2325', Shift: '\u21e7', Mod: '\u2318' };

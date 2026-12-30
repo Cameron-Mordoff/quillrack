@@ -2,6 +2,7 @@
 //! changes only if that is not possible.
 
 use std::{
+    path::PathBuf,
     sync::{
         Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -11,14 +12,15 @@ use std::{
 };
 
 use tauri::{
-    AppHandle, Manager, State, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, menu::MenuEvent,
-    utils::config::WindowConfig,
+    AppHandle, DragDropEvent, Manager, State, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
+    menu::MenuEvent, utils::config::WindowConfig,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 #[cfg(windows)]
 use crate::shared::page_crash_windows::{self, Crash};
 use crate::{
+    files::Dropped,
     session::Session,
     shared::{menu, window_place::WindowPlace},
 };
@@ -79,7 +81,24 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
                 expect_answer(app);
             }
         }
+        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => open_dropped(app, paths),
         _ => {}
+    }
+}
+
+/// Tells the page that files were dropped on the window. It opens them as soon as nothing else is going on.
+pub fn open_dropped(app: &AppHandle, paths: &[PathBuf]) {
+    #[cfg(feature = "harness")]
+    let paths = &paths.iter().filter(|path| crate::harness::may_drop(path)).cloned().collect::<Vec<_>>();
+    let dropped = app.state::<Dropped>();
+    dropped.add(paths);
+    if !menu::run(app, "file.openDropped") {
+        // The page is not there yet. They must not open much later, together with something else.
+        dropped.take();
+    }
+    // The window that the files came from still has the focus.
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_focus();
     }
 }
 

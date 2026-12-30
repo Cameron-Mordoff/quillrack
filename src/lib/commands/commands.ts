@@ -20,24 +20,28 @@ import {
 } from '@codemirror/commands';
 import { unfoldAll, unfoldCode } from '@codemirror/language';
 import type { Command as EditorCommand } from '@codemirror/view';
-import type { Command, CommandRegistry, MenuEntry, NativeItem, Source } from '../../shared/commands';
+import { menuText, type Command, type CommandRegistry, type MenuEntry, type NativeItem, type Source } from '../../shared/commands';
 import { editTextField, isInTextField } from '../../shared/text-field';
 import { fold } from '../editor/folding';
 import { addNextOccurrence } from '../editor/occurrences';
 import { CONVERT_TO, REOPEN_WITH } from '../encodings';
 import { COMMON, LANGUAGES, PLAIN, type Language } from '../languages/list';
 import type { Search } from '../search/search.svelte';
+import type { RecentFile } from '../ipc';
 import type { Settings } from '../settings/settings.svelte';
+import { shortFolder } from '../state/names';
+import type { Palette } from '../state/palette.svelte';
 import { LINE_ENDINGS, type Workspace } from '../state/workspace.svelte';
 
 interface App {
   workspace: Workspace;
   search: Search;
   settings: Settings;
+  palette: Palette;
 }
 
 /** Everything Quillrack can do, apart from moving the cursor and typing. */
-export function createCommands({ workspace, search, settings }: App, mac: boolean): Command[] {
+export function createCommands({ workspace, search, settings, palette }: App, mac: boolean): Command[] {
   /** For the text. A shortcut does nothing while someone types into a field, such as the one of the search. */
   const inText = (action: () => unknown) => (source: Source) => {
     if (source === 'menu' || !isInTextField()) action();
@@ -49,6 +53,9 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
     { id: 'file.open', title: 'Open…', key: 'Mod-o', run: () => void workspace.open() },
     { id: 'file.save', title: 'Save', key: 'Mod-s', run: () => void workspace.save() },
     { id: 'file.reopen', title: 'Reopen Closed File', key: 'Mod-Shift-t', run: () => void workspace.reopenClosed() },
+    { id: 'file.clearRecent', title: 'Clear Recent Files', run: () => void workspace.clearRecent() },
+    // Rust runs this when files were dropped on the window.
+    { id: 'file.openDropped', title: 'Open Dropped Files', isHidden: true, run: () => void workspace.openDropped() },
     { id: 'file.openBackups', title: 'Open Backups of Interrupted Saves', run: () => void workspace.openBackups() },
     { id: 'file.saveAs', title: 'Save As…', key: 'Mod-Shift-s', run: () => void workspace.saveAs() },
 
@@ -125,6 +132,12 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
     },
 
     {
+      id: 'view.palette',
+      title: 'Command Palette…',
+      key: 'Mod-Shift-p',
+      run: () => palette.toggle(),
+    },
+    {
       id: 'view.wordWrap',
       title: 'Word Wrap',
       key: 'Alt-z',
@@ -161,12 +174,13 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
       key: 'Mod-Shift-\\',
       run: edit(cursorMatchingBracket),
     },
-    // For the search bar. They only make sense while it is open, so no menu has them.
+    // For the search bar. They only make sense while it is open.
     {
       id: 'searchBar.matchCase',
       title: 'Match Case',
       key: 'Alt-c',
       mac: 'Mod-Alt-c',
+      isHidden: true,
       run: () => search.toggle('matchCase'),
     },
     {
@@ -174,6 +188,7 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
       title: 'Whole Word',
       key: 'Alt-w',
       mac: 'Mod-Alt-w',
+      isHidden: true,
       run: () => search.toggle('wholeWord'),
     },
     {
@@ -181,6 +196,7 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
       title: 'Regular Expression',
       key: 'Alt-r',
       mac: 'Mod-Alt-r',
+      isHidden: true,
       run: () => search.toggle('isRegex'),
     },
     {
@@ -188,12 +204,18 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
       title: 'Only in the Selection',
       key: 'Alt-l',
       mac: 'Mod-Alt-l',
+      isHidden: true,
       run: () => search.toggleScope(),
     },
-    { id: 'searchBar.replace', title: 'Replace', run: () => search.replace() },
-    { id: 'searchBar.replaceAll', title: 'Replace All', run: () => search.replaceAll() },
-    { id: 'searchBar.toggleReplace', title: 'Show or Hide Replace', run: () => search.toggleReplace() },
-    { id: 'searchBar.close', title: 'Close', run: () => void search.close() },
+    { id: 'searchBar.replace', title: 'Replace', isHidden: true, run: () => search.replace() },
+    { id: 'searchBar.replaceAll', title: 'Replace All', isHidden: true, run: () => search.replaceAll() },
+    {
+      id: 'searchBar.toggleReplace',
+      title: 'Show or Hide Replace',
+      isHidden: true,
+      run: () => search.toggleReplace(),
+    },
+    { id: 'searchBar.close', title: 'Close', isHidden: true, run: () => void search.close() },
 
     ...REOPEN_WITH.map(({ name, label }) => ({
       id: `encoding.reopen.${name}`,
@@ -222,11 +244,11 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
       run: () => workspace.chooseIndent(unit),
     })),
 
-    // For the bar above the text. They only make sense while it shows something, so no menu has them.
-    { id: 'notice.retry', title: 'Try Again', run: () => workspace.retry() },
-    { id: 'notice.reload', title: 'Reload', run: () => void workspace.reloadChanged() },
-    { id: 'notice.keepMine', title: 'Keep Mine', run: () => void workspace.keepMine() },
-    { id: 'notice.dismiss', title: 'Dismiss', run: () => workspace.dismiss() },
+    // For the bar above the text. They only make sense while it shows something.
+    { id: 'notice.retry', title: 'Try Again', isHidden: true, run: () => workspace.retry() },
+    { id: 'notice.reload', title: 'Reload', isHidden: true, run: () => void workspace.reloadChanged() },
+    { id: 'notice.keepMine', title: 'Keep Mine', isHidden: true, run: () => void workspace.keepMine() },
+    { id: 'notice.dismiss', title: 'Dismiss', isHidden: true, run: () => workspace.dismiss() },
 
     { id: 'help.licenses', title: 'Third-Party Licenses', run: () => void workspace.showLicenses() },
 
@@ -239,6 +261,25 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
     })),
   ];
 }
+
+/** A command for each recent file. */
+export const recentCommands = (files: readonly RecentFile[], workspace: Workspace): Command[] =>
+  files.map(({ id, name, folder }) => ({
+    id: `recent.${id}`,
+    title: `Open Recent: ${name}`,
+    label: menuText(`${name}  (${shortFolder(folder, 50)})`),
+    detail: folder,
+    run: () => void workspace.openRecent(id),
+  }));
+
+/** The submenu that is filled again when another file was opened. */
+export const RECENT_MENU = 'recent';
+
+export const recentMenu = (commands: CommandRegistry): MenuEntry[] => [
+  ...commands.passing.map(({ id }) => commands.menuEntry(id)),
+  ...(commands.passing.length ? [{ kind: 'separator' } as const] : []),
+  commands.menuEntry('file.clearRecent'),
+];
 
 /** What one step of indentation can be, apart from what is found in a file. */
 const INDENTS = ['\t', '  ', '    ', '        '];
@@ -267,6 +308,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
   const file = submenu('&File', [
     command('file.new'),
     command('file.open'),
+    { kind: 'submenu', title: 'Open Recent', items: recentMenu(commands), id: RECENT_MENU },
     command('file.reopen'),
     command('file.openBackups'),
     separator,
@@ -334,6 +376,8 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     group('Convert Line Endings', 'lineEnding'),
   ]);
   const text = [
+    command('view.palette'),
+    separator,
     command('view.wordWrap'),
     command('view.whitespace'),
     separator,

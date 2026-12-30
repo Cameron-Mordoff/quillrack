@@ -41,8 +41,10 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 - **UTF-8, UTF-16 and older encodings.** Files in encodings such as Windows-1252 are detected and saved back the same way. You can reopen a file with another encoding, or convert it.
 - **Line endings stay as they are.** LF, CRLF and CR all work, and in a file that mixes them every line keeps its own. Converting them is your choice, and you can undo it.
 - **Read-only when unsure.** A file it can't save safely, such as a binary file or one with invalid characters, opens read-only and says why.
+- **Command palette.** Press Ctrl+Shift+P (Cmd+Shift+P on a Mac) and type a few letters of what you want to do. What you used last comes first.
 - **Native menus and shortcuts.** Every command is in the menu bar of your system. The status bar shows the cursor position, indentation, encoding, line endings and language, and lets you change all but the first.
 - **Tabs.** Open several files at once, drag tabs into order and reopen one you closed. Each tab keeps its own undo history and scroll position.
+- **Recent files, and drag and drop.** Open one of your last 15 files from the File menu or the palette, or drop files on the window. You can clear the list at any time.
 - **Continue where you left off.** Quitting asks nothing. The next start brings back your tabs, unsaved text, cursor and window. Closing a tab still asks about unsaved changes.
 - **Pinned tabs.** They stay on the left, and cannot be closed by accident.
 - **Unsaved text survives a crash.** Quillrack keeps a copy while you type, and brings it back after a crash, a forced quit or a power cut. At most the last two seconds of typing are lost. In very large files it can be more: about 4 seconds at 10 MB and 20 seconds at 50 MB.
@@ -58,7 +60,7 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 
 | Area | What's coming |
 |---|---|
-| **Files** | Recent files, drag and drop, opening files from the command line |
+| **Files** | Opening files from the command line |
 | **Editing** | Column selection, split view, macros, sorting and cleaning up lines |
 | **Search** | Find in folder, with a preview before replacing |
 | **Languages** | Colors for Bicep, Terraform, KQL, Batch and logs |
@@ -69,6 +71,8 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 No telemetry, no accounts and no cloud features. Your files stay on your computer.
 
 The copies of unsaved text are readable only for your user account, and are deleted when you save or discard the text. They are not encrypted. You can turn them off in the settings.
+
+The list of recent files stays on your computer too. **File > Open Recent > Clear Recent Files** empties it.
 
 ## Performance
 

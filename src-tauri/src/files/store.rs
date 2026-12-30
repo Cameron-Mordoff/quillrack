@@ -131,7 +131,7 @@ pub enum Unsaved {
 }
 
 /// What it takes to open a document again after a restart, apart from unsaved text.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SavedDocument {
     name: String,
     /// How the next save writes it.
@@ -140,7 +140,7 @@ pub struct SavedDocument {
     file: Option<SavedFile>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct SavedFile {
     /// For `FileAccess::restore`. The path alone is not enough in the macOS sandbox.
     #[serde(with = "hex")]
@@ -158,6 +158,26 @@ struct SavedFile {
 impl SavedDocument {
     pub fn has_file(&self) -> bool {
         self.file.is_some()
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Only to show it. Empty if there is no file.
+    pub fn folder(&self) -> String {
+        let folder = self.file.as_ref().and_then(|file| Path::new(&file.path).parent());
+        folder.map(|folder| folder.display().to_string()).unwrap_or_default()
+    }
+
+    pub fn is_same_file(&self, other: &Self) -> bool {
+        matches!((&self.file, &other.file), (Some(one), Some(two)) if one.real_path() == two.real_path())
+    }
+}
+
+impl SavedFile {
+    fn real_path(&self) -> &Path {
+        Path::new(self.real_path.as_ref().unwrap_or(&self.path))
     }
 }
 
@@ -404,6 +424,25 @@ impl Documents {
         Ok((info, token))
     }
 
+    /// Opens a file that was open before, maybe before a restart. Like `open`, this never opens it twice.
+    pub fn open_again(&self, saved: &SavedDocument) -> Result<DocumentInfo, AppError> {
+        let file = saved.file.as_ref().ok_or(AppError::Unnamed)?;
+        // Before reading, so that a file on a share that is gone is still found if it is open.
+        if let Some(info) = self.lock().find(file.real_path()) {
+            return Ok(info);
+        }
+        let document = self.read_again(file)?;
+        let mut open = self.lock();
+        // A bookmark on a Mac also finds a file that was moved, and that one may be open.
+        let is_open = document.real_path.as_deref().and_then(|path| open.find(path));
+        Ok(is_open.unwrap_or_else(|| open.insert(document)))
+    }
+
+    /// False if the folder of the file is gone too, for example because its drive is not connected.
+    pub fn has_folder(&self, saved: &SavedDocument) -> bool {
+        saved.file.as_ref().is_some_and(|file| self.access.has_folder(Path::new(&file.path)))
+    }
+
     fn open_with(&self, path: &Path, access: Option<Box<dyn Send>>) -> Result<DocumentInfo, AppError> {
         // Before reading, so that opening a file twice costs nothing. Not while holding the lock: see `save`.
         let real_path = self.access.real_path(path);
@@ -438,7 +477,11 @@ impl Documents {
         access: Option<Box<dyn Send>>,
     ) -> Result<OpenDocument, AppError> {
         let name = name_of(path);
-        let failed = |source| AppError::Open { name: name.clone(), source };
+        let failed = |source| match source {
+            // The system would only say that access is denied.
+            _ if self.access.is_folder(path) => AppError::Folder { name: name.clone() },
+            source => AppError::Open { name: name.clone(), source },
+        };
 
         // Before reading, so that a change during it is noticed later.
         let stamp = self.access.stamp(path).map_err(failed)?;
@@ -1589,6 +1632,12 @@ mod tests {
 
         documents.close(info.id);
         assert!(documents.reopen_closed().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_folder_says_that_it_is_one() {
+        let (dir, _) = file_with(b"text");
+        assert!(matches!(documents().open(dir.path()), Err(AppError::Folder { .. })));
     }
 
     #[test]

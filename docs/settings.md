@@ -33,7 +33,7 @@ Add the ID of a command and its new shortcut. An empty text takes the shortcut a
 ```json
 {
   "shortcuts": {
-    "tab.pin": "Ctrl+Shift+P",
+    "tab.pin": "Ctrl+Shift+Y",
     "file.reopen": ""
   }
 }

@@ -71,6 +71,10 @@ pub trait FileAccess: Send + Sync {
         !matches!(folder, Some(Err(error)) if error.kind() == io::ErrorKind::NotFound)
     }
 
+    fn is_folder(&self, path: &Path) -> bool {
+        fs::metadata(path).is_ok_and(|meta| meta.is_dir())
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         fs::read(path)
     }

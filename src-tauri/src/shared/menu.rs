@@ -31,10 +31,12 @@ pub enum MenuEntry {
         title: Option<String>,
     },
     Separator,
+    /// One with an `id` can get other items later. See `refill`.
     Submenu {
         title: String,
         items: Vec<MenuEntry>,
         role: Option<Role>,
+        id: Option<String>,
     },
 }
 
@@ -96,8 +98,22 @@ pub fn check(app: &AppHandle, id: &str, checked: bool) -> tauri::Result<()> {
     }
 }
 
+/// Replaces what is in a submenu, and leaves the rest of the menu bar as it is.
+pub fn refill(app: &AppHandle, id: &str, entries: &[MenuEntry]) -> tauri::Result<()> {
+    let Some(menu) = app.menu() else { return Ok(()) };
+    let Some(MenuItemKind::Submenu(submenu)) = find(menu.items()?, id)? else { return Ok(()) };
+    let items = build_all(app, entries)?;
+    for item in submenu.items()? {
+        submenu.remove(&item)?;
+    }
+    submenu.append_items(&borrow(&items))
+}
+
 /// Also looks inside of submenus.
-fn find(items: Vec<MenuItemKind<tauri::Wry>>, id: &str) -> tauri::Result<Option<MenuItemKind<tauri::Wry>>> {
+pub fn find(
+    items: Vec<MenuItemKind<tauri::Wry>>,
+    id: &str,
+) -> tauri::Result<Option<MenuItemKind<tauri::Wry>>> {
     for item in items {
         if item.id() == id {
             return Ok(Some(item));
@@ -132,12 +148,15 @@ fn build(app: &AppHandle, entry: &MenuEntry) -> tauri::Result<Item> {
             item(shortcut.as_deref()).or_else(|_| item(None))?
         }
         MenuEntry::Separator => Box::new(PredefinedMenuItem::separator(app)?),
-        MenuEntry::Submenu { title, items, role } => {
+        MenuEntry::Submenu { title, items, role, id } => {
             let items = build_all(app, items)?;
-            let with_id = |id| Submenu::with_id_and_items(app, id, title, true, &borrow(&items));
-            Box::new(match role {
-                Some(Role::Window) => with_id(WINDOW_SUBMENU_ID)?,
-                Some(Role::Help) => with_id(HELP_SUBMENU_ID)?,
+            let id = match role {
+                Some(Role::Window) => Some(WINDOW_SUBMENU_ID),
+                Some(Role::Help) => Some(HELP_SUBMENU_ID),
+                None => id.as_deref(),
+            };
+            Box::new(match id {
+                Some(id) => Submenu::with_id_and_items(app, id, title, true, &borrow(&items))?,
                 None => Submenu::with_items(app, title, true, &borrow(&items))?,
             })
         }

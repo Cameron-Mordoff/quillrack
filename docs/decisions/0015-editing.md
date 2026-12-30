@@ -83,6 +83,8 @@ A few that nobody would find are gone: moving and selecting by syntax (Alt+Left,
 
 On 2026-12-30 we pressed all 23 new shortcuts on Windows 11 with `npm run shortcuts`, and each one ran its command exactly once. Ctrl and a real mouse wheel changed only the size of the text.
 
+The same day, all app tests and the 23 shortcuts passed on macOS 27 (M4). Indentation, folding, Cmd+click, whitespace, zoom and word wrap also worked there by hand.
+
 ## Not chosen
 
 - **Closing brackets by themselves.** It was not in the plan, and many people turn it off. The package for it is already installed with the languages, so it can become a setting if you miss it.
