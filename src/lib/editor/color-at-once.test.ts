@@ -27,16 +27,34 @@ function show(language: Language, doc = LINES) {
 
 const microtasks = () => new Promise<void>((resolve) => setTimeout(resolve));
 
+let nextFrame = () => {};
+
 beforeEach(() => {
-  vi.stubGlobal('requestAnimationFrame', () => 1);
+  // The parser stops after some ms, and would not get far on a busy computer.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.stubGlobal('requestAnimationFrame', (run: () => void) => ((nextFrame = run), 1));
   vi.stubGlobal('cancelAnimationFrame', () => {});
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it('colors everything in view before the next frame', async () => {
   const { view, parsed } = show(words);
   expect(parsed()).toBeLessThan(LINES.length);
   await microtasks();
+  expect([parsed(), view.updates]).toEqual([LINES.length, 1]);
+});
+
+it('goes on in the next frame if there is too much to do', async () => {
+  const { view, parsed } = show(words);
+  let now = 0;
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
+  await microtasks();
+  expect([parsed() < LINES.length, view.updates]).toEqual([true, 0]);
+  clock.mockRestore();
+  nextFrame();
   expect([parsed(), view.updates]).toEqual([LINES.length, 1]);
 });
 

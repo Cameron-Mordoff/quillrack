@@ -43,7 +43,8 @@ type Scenario =
 
 /** For the other e2e scripts. All of them report the tabs that came back. */
 type RecoveryScenario =
-  | { kind: 'restored' }
+  /** With `notices`, it waits until that many tabs say something. The app looks at the files after it loads the tabs. */
+  | { kind: 'restored'; notices?: number }
   /** Goes on typing until the app is stopped. If no tabs came back, it opens the files first. */
   | { kind: 'keepTyping'; files: string[] }
   /** Changes every file, and returns once the recovery files are up to date. */
@@ -1021,7 +1022,13 @@ async function testRecovery(scenario: RecoveryScenario): Promise<object> {
   }
   const restored = await openTabs();
   switch (scenario.kind) {
-    case 'restored':
+    case 'restored': {
+      const { notices = 0 } = scenario;
+      if (!notices) return restored;
+      await until(() => workspace.tabs.filter(({ notice }) => notice).length >= notices, `${notices} notices`);
+      return await openTabs();
+    }
+
     case 'quit':
       return restored;
 
