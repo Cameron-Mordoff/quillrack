@@ -43,7 +43,7 @@ A file can take a while to open. Until now, it took the focus as soon as it was 
 
 On 2026-12-30 on Windows 11, with the normal release build: a text file and a folder dropped from Explorer, a command picked in the palette, a closed file opened from File > Open Recent, and the list after a restart. All of it worked.
 
-On 2026-12-30 on macOS 27.2.1 (Apple Silicon): `npm run mac:sandbox` with a real drop from Finder, where the dropped file could be opened and saved again after a restart. With the normal release build: files and a folder dropped from Finder, a command and a file picked in the palette, the list after a restart, and a file that was renamed in Finder. All of it worked. A file in the Trash was opened there, which led to the rule above.
+On 2026-12-30 on macOS 27.2.1 (Apple Silicon): `npm run mac:sandbox` with a real drop from Finder, where the dropped file could be opened and saved again after a restart. With the normal release build: files and a folder dropped from Finder, a command and a file picked in the palette, the list after a restart, and a file that was renamed in Finder. All of it worked. A file in the Trash was opened there, which led to the rule above. With that rule, a deleted file leaves the list, and a tab with unsaved text comes back with a message.
 
 ## Not chosen
 
@@ -55,4 +55,3 @@ On 2026-12-30 on macOS 27.2.1 (Apple Silicon): `npm run mac:sandbox` with a real
 - **Dragging text with the mouse**, inside the text or from another program, does not work. Tauri takes every drop for itself as soon as the app wants to know the paths of files. It did not work in earlier versions either.
 - **Dropping a shortcut (`.lnk`)** opens the shortcut file itself, and not the file that it leads to.
 - **Dropping from Explorer while Quillrack runs as administrator.** Windows blocks that for every program, and the mouse shows a stop sign. It also happens if Quillrack was started from a terminal that runs as administrator.
-- **The rule for the Trash** still has to be tried by hand on a Mac.
