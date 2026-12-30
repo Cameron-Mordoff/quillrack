@@ -15,6 +15,24 @@ export function equal(got, wanted, what) {
   check(JSON.stringify(got) === JSON.stringify(wanted), what, { got, wanted });
 }
 
+/** Runs all tests, or the chosen ones. One that fails does not stop the others, so one run shows every problem. */
+export async function runTests(tests, { chosen = [], prefix = '' } = {}) {
+  const failed = [];
+  for (const [name, test] of Object.entries(tests)) {
+    if (chosen.length && !chosen.includes(name)) continue;
+    try {
+      await test();
+      console.log(`ok  ${prefix}${name}`);
+    } catch (error) {
+      failed.push(name);
+      console.error(`FAILED  ${prefix}${name}:`, error);
+    }
+  }
+  if (!failed.length) return;
+  console.error(`\nRESULT: ${failed.length} FAILED: ${prefix}${failed.join(', ')}`);
+  process.exit(1);
+}
+
 /** Runs `test` in a new folder with these files. The folder is removed at the end. */
 export async function inFolder(files, test) {
   const dir = prepare();

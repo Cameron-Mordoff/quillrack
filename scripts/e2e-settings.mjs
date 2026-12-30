@@ -1,7 +1,7 @@
 // Changes the settings in the file and in the window of the real app.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { check, equal, inFolder, session } from './e2e-helpers.mjs';
+import { check, equal, inFolder, runTests, session } from './e2e-helpers.mjs';
 
 const FILE = 'app-data/settings.json';
 const isMac = process.platform === 'darwin';
@@ -66,9 +66,11 @@ async function file() {
       { pick: ['a.txt'] },
     );
     const { start, added, changed, other, same, broken, wrong, gone } = now;
+    // Only Chromium puts quotes around the name of a font.
+    const font = start.settings.font.replaceAll('"', '');
     equal(
-      [start.settings.colors, start.settings.font, start.settings.tabWidth, start.settings.wraps, start.message],
-      ['dark', '20px "Courier New"', 2, true, ''],
+      [start.settings.colors, font, start.settings.tabWidth, start.settings.wraps, start.message],
+      ['dark', '20px Courier New', 2, true, ''],
       'the settings count from the start',
     );
     equal(start.text, '  ', 'Tab inserts spaces up to the tab width');
@@ -257,7 +259,8 @@ async function brokenAtStart() {
     ['', 'line 1'],
     ['[]', 'inside of { }'],
     [Buffer.from('\ufeff{}', 'utf16le'), 'not UTF-8'],
-    ['{"shortcuts": {"file.new": "Ctrl+O"}}', 'is the shortcut of "Open'],
+    // On Windows, Cmd counts as Ctrl.
+    ['{"shortcuts": {"file.new": "Cmd+O"}}', 'is the shortcut of "Open'],
   ]) {
     await withSettings(settings, {}, async (dir) => {
       const { now } = await session(dir, [{ look: 'now' }]);
@@ -269,9 +272,4 @@ async function brokenAtStart() {
 }
 
 const tests = { file, screen, asText, noRecovery, noRecoveryFromNowOn, noReload, brokenAtStart };
-const chosen = process.argv.slice(2);
-for (const [name, test] of Object.entries(tests)) {
-  if (chosen.length && !chosen.includes(name)) continue;
-  await test();
-  console.log(`ok  settings: ${name}`);
-}
+await runTests(tests, { chosen: process.argv.slice(2), prefix: 'settings: ' });

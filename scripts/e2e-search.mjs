@@ -1,7 +1,7 @@
 // Finds and replaces text in the real app, and checks the exact bytes on disk after that.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { check, equal, inFolder, session } from './e2e-helpers.mjs';
+import { check, equal, inFolder, runTests, session } from './e2e-helpers.mjs';
 
 const open = { command: 'file.open' };
 const quick = (field, text) => ({ field, text });
@@ -274,9 +274,4 @@ async function fieldsAndLines() {
 }
 
 const tests = { finding, replacing, selection, endless, fieldsAndLines };
-const only = process.argv.slice(2);
-for (const [name, test] of Object.entries(tests)) {
-  if (only.length && !only.includes(name)) continue;
-  await test();
-  console.log(`ok  ${name}`);
-}
+await runTests(tests, { chosen: process.argv.slice(2) });

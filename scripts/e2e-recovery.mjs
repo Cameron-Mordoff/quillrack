@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { check, sleep } from './e2e-helpers.mjs';
+import { check, runTests, sleep } from './e2e-helpers.mjs';
 import { launch, prepare, remove, root } from './harness.mjs';
 
 const crashes = Number(process.argv[2] ?? 4);
@@ -205,15 +205,21 @@ async function startTwice() {
 }
 
 const seconds = (losses) => losses.map((ms) => (ms / 1000).toFixed(1)).join(', ');
-const pageLosses = await killThePage();
-const losses = await killWhileTyping();
-const restored = await restoreFixtures();
-await filesThatChanged();
-await offerBackup();
-await startTwice();
-console.log(`Stopped ${losses.length} times while typing: lost ${seconds(losses)} seconds.`);
-if (pageLosses.length) console.log(`Only the page stopped ${pageLosses.length} times, and came back: lost ${seconds(pageLosses)} seconds.`);
-else console.log('SKIPPED: stopping only the page. On a Mac this runs in CI only.');
-console.log(`${restored} changed files came back after a crash, and undo led back to their original bytes.`);
-console.log('Files that changed or disappeared were left alone, and their unsaved text came back.');
-console.log('A backup opens with one click, and a second app does no harm.');
+const tests = {
+  async page() {
+    const losses = await killThePage();
+    if (losses.length) console.log(`  only the page stopped ${losses.length} times, and came back: lost ${seconds(losses)} seconds`);
+    else console.log('  SKIPPED: stopping only the page. On a Mac this runs in CI only.');
+  },
+  async typing() {
+    const losses = await killWhileTyping();
+    console.log(`  stopped ${losses.length} times while typing: lost ${seconds(losses)} seconds`);
+  },
+  async fixtures() {
+    console.log(`  ${await restoreFixtures()} changed files came back after a crash, and undo led back to their original bytes`);
+  },
+  filesThatChanged,
+  offerBackup,
+  startTwice,
+};
+await runTests(tests, { prefix: 'crash: ' });
