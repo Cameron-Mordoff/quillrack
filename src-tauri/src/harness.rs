@@ -19,6 +19,8 @@ const DIR: &str = "QUILLRACK_HARNESS_DIR";
 const ONLY: &str = "QUILLRACK_HARNESS_ONLY";
 /// `dialog` shows the real dialogs. Anything else uses the files directly.
 const PICK: &str = "QUILLRACK_HARNESS_PICK";
+/// Set by the same script for a start that should bring back the tabs of the one before.
+const KEEP: &str = "QUILLRACK_HARNESS_KEEP";
 /// A file outside the sandbox that the app must not be able to read.
 const FORBIDDEN: &str = "QUILLRACK_HARNESS_FORBIDDEN";
 
@@ -131,8 +133,10 @@ pub fn data_folder(usual: PathBuf) -> PathBuf {
     if let Some(dir) = env::var_os(DIR) {
         return PathBuf::from(dir).join("app-data");
     }
-    // The sandbox check has to use the usual one. It starts the app several times, always empty.
-    let _ = fs::remove_dir_all(usual.join("session"));
+    // The sandbox check has to use the usual one. It starts the app several times, mostly empty.
+    if env::var_os(KEEP).is_none() {
+        let _ = fs::remove_dir_all(usual.join("session"));
+    }
     usual
 }
 
@@ -158,9 +162,17 @@ pub fn harness_report(report: String, documents: State<'_, Documents>) -> Result
         .map_err(|source| AppError::Save { name: "result.json".into(), source })
 }
 
-/// Closes the window the way the system does. `quit` is for Quit in the Dock of a Mac.
+/// Closes the window the way the system does. `quit` is for Quit in the Dock of a Mac. `later` waits
+/// for a second, so that the page can hang by then.
 #[tauri::command]
-pub fn harness_close(quit: bool, window: WebviewWindow) -> Result<(), String> {
+pub fn harness_close(quit: bool, later: bool, window: WebviewWindow) -> Result<(), String> {
+    if later {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let _ = window.close();
+        });
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if quit {
         use objc2::{class, msg_send, runtime::AnyObject};
@@ -173,6 +185,27 @@ pub fn harness_close(quit: bool, window: WebviewWindow) -> Result<(), String> {
     }
     let _ = quit;
     window.close().map_err(|error| error.to_string())
+}
+
+/// Moves the window to `to`, if there is one, and returns where it is: x, y, width, height and if it
+/// is maximized.
+#[tauri::command]
+pub fn harness_place(
+    to: Option<(i32, i32, u32, u32, bool)>,
+    window: WebviewWindow,
+) -> Result<(i32, i32, u32, u32, bool), String> {
+    let place = || {
+        if let Some((x, y, width, height, maximized)) = to {
+            window.set_position(tauri::PhysicalPosition::new(x, y))?;
+            window.set_size(tauri::PhysicalSize::new(width, height))?;
+            if maximized {
+                window.maximize()?;
+            }
+        }
+        let (position, size) = (window.outer_position()?, window.outer_size()?);
+        Ok((position.x, position.y, size.width, size.height, window.is_maximized()?))
+    };
+    place().map_err(|error: tauri::Error| error.to_string())
 }
 
 fn outcome(result: std::io::Result<()>) -> String {

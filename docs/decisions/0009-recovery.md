@@ -43,16 +43,16 @@ A list or a text that is damaged, or that comes from a newer version, is moved t
 | Nothing | The tab with your text. One undo returns to the text on disk |
 | It changed | The same, and a message. Saving refuses to overwrite the newer file |
 | It is gone, locked or not text any more | Your text, and a message. Save As still works |
-| It had no unsaved text | The file as it is now. If it cannot be read, a message instead of a tab |
+| It had no unsaved text | The file as it is now. If it cannot be read, an empty tab that says why: see decision 0010 |
 
 Encodings, line endings and conversions that were not saved come back too. Undo steps from before the crash do not.
 
 ## When the files are deleted
 
 - The text of a tab: when you save it, close it or undo every change.
-- Everything: when you quit and have answered the questions about unsaved changes.
-- Not when Windows shuts down or the app ends in any other way. Then unsaved text stays.
-- Nothing is deleted before the page has restored what is there.
+- Not when you quit. The next start brings the text back: see decision 0010.
+- Everything: when you quit while nothing can be written, and have answered the questions about unsaved changes.
+- Nothing is deleted before the page knows what is there.
 
 ## Privacy
 

@@ -45,9 +45,9 @@ export async function launch(dir, scenario, seconds = 60) {
     child.kill('SIGKILL');
     await sleep(700); // Lets WebView2 close, so the next run starts clean.
   };
-  const ended = async () => {
-    for (const end = Date.now() + 10_000; child.exitCode === null; await sleep(20)) {
-      if (Date.now() > end) throw new Error('The app did not end by itself in 10 seconds');
+  const ended = async (seconds = 10) => {
+    for (const end = Date.now() + seconds * 1000; child.exitCode === null; await sleep(20)) {
+      if (Date.now() > end) throw new Error(`The app did not end by itself in ${seconds} seconds`);
     }
     return child.exitCode;
   };
@@ -66,8 +66,9 @@ export async function launch(dir, scenario, seconds = 60) {
     return nextReport();
   };
   try {
-    const { ready, ...report } = await nextReport();
-    return { report: { startup: ready - launched, ...report }, pid: child.pid, stop, ended, reportAfter };
+    const { ready, shownAt, ...report } = await nextReport();
+    const startup = { startup: ready - launched, ...(shownAt && { textShown: Math.round(shownAt - launched) }) };
+    return { report: { ...startup, ...report }, pid: child.pid, stop, ended, reportAfter };
   } catch (error) {
     await stop();
     throw error;

@@ -14,9 +14,10 @@ describe.each([
   const commands = new CommandRegistry(createCommands({} as Workspace, mac), mac);
   const menu = flatten(createMenu(commands, mac));
 
-  it('has every command exactly once', () => {
+  it('has every command exactly once, except those for the bar above the text', () => {
     const inMenu = menu.flatMap((entry) => (entry.kind === 'command' ? entry.id : []));
-    expect(inMenu.toSorted()).toEqual(commands.all().map(({ id }) => id).toSorted());
+    const expected = commands.all().flatMap(({ id }) => (id.startsWith('notice.') ? [] : id));
+    expect(inMenu.toSorted()).toEqual(expected.toSorted());
   });
 
   it('has the clipboard items, which macOS needs for the shortcuts to work', () => {

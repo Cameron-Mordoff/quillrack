@@ -12,7 +12,12 @@
         {
           "identifier": "harness",
           "windows": ["main"],
-          "permissions": ["allow-harness-scenario", "allow-harness-report", "allow-harness-close"]
+          "permissions": [
+            "allow-harness-scenario",
+            "allow-harness-report",
+            "allow-harness-close",
+            "allow-harness-place"
+          ]
         }
       ]
     }

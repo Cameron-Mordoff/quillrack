@@ -1,14 +1,17 @@
 /**
- * Sends unsaved text to Rust while the user types, so that a crash loses two seconds at most.
- * Rust explains how it is stored: src-tauri/src/session. Restoring is in workspace.svelte.ts.
+ * Writes down what is open. It sends unsaved text to Rust while the user types, so that a crash loses
+ * two seconds at most. Rust explains how it is stored: src-tauri/src/session. Restoring is in
+ * workspace.svelte.ts.
  */
 import { filePieces, lineEnding, sameContents, type Contents, type LineEnding } from '../editor/line-endings';
-import { saveDraft, saveSession } from '../ipc';
+import { saveDraft, saveSession, type Place, type SessionTab } from '../ipc';
 
 /** How long after the last key press. */
 const IDLE = 1000;
 /** How long after the first key press, if the user never stops. */
 const LONGEST = 2000;
+/** How long after the cursor moved. Losing that is no harm. */
+const MOVED = 3000;
 /** After an error, such as a full disk. */
 const RETRY = 10_000;
 /** Characters. Small enough to send between two key presses. */
@@ -22,7 +25,10 @@ const RATE = 2500;
 export interface OpenTab {
   id: number;
   edited: boolean;
-  contents: Contents;
+  /** Null if it was not loaded since the start. Then its unsaved text is still where Rust keeps it. */
+  contents: Contents | null;
+  pinned: boolean;
+  place: Place;
 }
 
 export interface Open {
@@ -34,42 +40,68 @@ export interface Open {
 /** What it uses of Rust. The tests have their own. */
 export interface Store {
   saveDraft: (id: number, offset: number, isLast: boolean, piece: Uint8Array) => Promise<void>;
-  saveSession: (tabs: { id: number; draft: LineEnding | null }[], active: number) => Promise<void>;
+  saveSession: (tabs: SessionTab[], active: number) => Promise<void>;
+}
+
+/** An unsaved text that Rust has. */
+interface Kept {
+  ending: LineEnding;
+  /** Null until the tab is loaded. */
+  contents: Contents | null;
 }
 
 export class Recovery {
   readonly #open: () => Open;
   readonly #failed: (error: unknown) => void;
+  readonly #completed: (isComplete: boolean) => void;
   readonly #store: Store;
 
-  /** What Rust has of each document, by ID. */
-  #kept = new Map<number, Contents>();
+  /** By document ID. */
+  #kept = new Map<number, Kept>();
   #started = false;
-  #running = false;
+  #running: Promise<void> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #moving: ReturnType<typeof setTimeout> | undefined;
   #listChanged = false;
   /** When the first and the last change was that is not written yet. */
   #waiting: { first: number; last: number } | undefined;
   #notBefore = 0;
   #hasFailed = false;
+  #wasComplete = false;
 
-  constructor(open: () => Open, failed: (error: unknown) => void, store: Store = { saveDraft, saveSession }) {
+  /** `completed` hears when everything is written down, and when it is not any more. */
+  constructor(
+    open: () => Open,
+    failed: (error: unknown) => void,
+    completed: (isComplete: boolean) => void = () => {},
+    store: Store = { saveDraft, saveSession },
+  ) {
     this.#open = open;
     this.#failed = failed;
+    this.#completed = completed;
     this.#store = store;
   }
 
-  /** Nothing is written before this, or a new page would replace what it has not restored yet. */
-  start(kept: Iterable<[number, Contents]> = []): void {
-    this.#kept = new Map(kept);
+  /**
+   * Nothing is written before this, or a new page would replace what it does not know yet. `kept` are
+   * the documents with unsaved text from last time, and how its lines end.
+   */
+  start(kept: Iterable<[number, LineEnding]> = []): void {
+    this.#kept = new Map([...kept].map(([id, ending]) => [id, { ending, contents: null }]));
     this.#started = true;
     this.tabsChanged();
+  }
+
+  /** A tab has its unsaved text back, so it need not be sent again. */
+  loaded(id: number, contents: Contents): void {
+    if (this.#kept.has(id)) this.#kept.set(id, { ending: lineEnding(contents), contents });
   }
 
   /** For every change to a text, so it has to be quick. */
   typed(): void {
     const now = performance.now();
     this.#waiting = { first: this.#waiting?.first ?? now, last: now };
+    this.#tell();
     this.#plan();
   }
 
@@ -77,6 +109,36 @@ export class Recovery {
   tabsChanged(): void {
     this.#listChanged = true;
     this.typed();
+  }
+
+  /** When the user went to another place in the text. This has to be quick too. */
+  moved(): void {
+    this.#moving ??= setTimeout(() => {
+      this.#moving = undefined;
+      this.#listChanged = true;
+      this.#plan();
+    }, MOVED);
+  }
+
+  /** Writes down everything now. Returns false if that is not possible. */
+  async flush(): Promise<boolean> {
+    if (!this.#started) return false;
+    do {
+      await this.#running;
+      clearTimeout(this.#timer);
+      this.#timer = undefined;
+      this.#listChanged = true;
+      await this.#run(true);
+      // Something may have been typed meanwhile.
+    } while (this.#waiting && !this.#hasFailed);
+    return !this.#hasFailed;
+  }
+
+  #tell(): void {
+    const isComplete = this.#started && !this.#waiting && !this.#running && !this.#hasFailed;
+    if (isComplete === this.#wasComplete) return;
+    this.#wasComplete = isComplete;
+    this.#completed(isComplete);
   }
 
   #textsDue(): number {
@@ -97,14 +159,20 @@ export class Recovery {
       this.#timer = undefined;
       const now = performance.now();
       if (now < due || (!this.#listChanged && now < this.#textsDue())) this.#plan();
-      else void this.#run();
+      else void this.#run(false);
     }, Math.max(0, due - performance.now()));
   }
 
-  async #run(): Promise<void> {
-    this.#running = true;
+  async #run(isLast: boolean): Promise<void> {
+    await (this.#running = this.#write(isLast));
+    this.#running = undefined;
+    this.#tell();
+    this.#plan();
+  }
+
+  async #write(isLast: boolean): Promise<void> {
     try {
-      if (performance.now() >= this.#textsDue()) await this.#writeTexts();
+      if (isLast || performance.now() >= this.#textsDue()) await this.#writeTexts();
       await this.#writeList();
       this.#hasFailed = false;
     } catch (error) {
@@ -113,8 +181,6 @@ export class Recovery {
       this.#notBefore = performance.now() + RETRY;
       this.tabsChanged();
     }
-    this.#running = false;
-    this.#plan();
   }
 
   async #writeTexts(): Promise<void> {
@@ -122,10 +188,11 @@ export class Recovery {
     let length = 0;
     for (const { id, edited, contents } of this.#open().tabs) {
       const kept = this.#kept.get(id);
+      if (!edited || !contents) continue;
       // After an error, Rust may not have what we think.
-      if (!edited || (kept && !this.#hasFailed && sameContents(kept, contents))) continue;
+      if (kept?.contents && !this.#hasFailed && sameContents(kept.contents, contents)) continue;
       length += await this.#writeText(id, contents);
-      this.#kept.set(id, contents);
+      this.#kept.set(id, { ending: lineEnding(contents), contents });
     }
     this.#notBefore = performance.now() + length / RATE;
   }
@@ -151,10 +218,12 @@ export class Recovery {
     const { tabs, active } = this.#open();
     const edited = new Set(tabs.filter((tab) => tab.edited).map(({ id }) => id));
     for (const id of this.#kept.keys()) if (!edited.has(id)) this.#kept.delete(id);
-    const listed = tabs.map(({ id }) => {
-      const kept = this.#kept.get(id);
-      return { id, draft: kept ? lineEnding(kept) : null };
-    });
+    const listed = tabs.map(({ id, pinned, place }) => ({
+      id,
+      draft: this.#kept.get(id)?.ending ?? null,
+      pinned,
+      place,
+    }));
     await this.#store.saveSession(listed, active);
   }
 }

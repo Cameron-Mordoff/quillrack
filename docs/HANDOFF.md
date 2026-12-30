@@ -154,7 +154,7 @@ Handle these in the design. They are expensive to add later.
 10. **YAML formatting can destroy comments.** Ship validation first. Add formatting only if comments, anchors and quoting survive.
 11. **JSON numbers.** `JSON.parse` corrupts integers above 2^53. Format by token instead of parsing and re-serializing.
 12. **The Mac App Store sandbox limits file access.** See section 9. It affects saving, session restore, folder search and the command line, so build for it from the start.
-13. **Close behavior.** On macOS, closing the last window does not normally quit the app, and Cmd+Q must still save the session. Tauri has no event for Quit in the Dock or for logging out: see `docs/decisions/0007-tabs-and-closing.md`.
+13. **Close behavior.** On macOS, closing the last window does not normally quit the app, and Cmd+Q must still save the session. Tauri has no event for Quit in the Dock or for logging out: see `docs/decisions/0007-tabs-and-closing.md` and `0010-session.md`.
 14. **Windows gives packaged apps a private copy of some `AppData` folders.** In the Microsoft Store version, a file that is saved directly in a folder such as `AppData\Roaming` disappears for every other program. Solve this before the Store release: see `docs/decisions/0008-msix.md`.
 
 ## 6. Language detection
@@ -214,7 +214,7 @@ Rules checked December 27, 2026. Recheck them before Phase 5.
 - **Folder search:** only works in folders the user has picked.
 - **Command line:** a path passed as an argument grants no access. Open files through the system (`open -a`) in store builds.
 - **Network entitlement:** the sandboxed window stays blank without `com.apple.security.network.client`, even for local content. So the "no network" promise rests on the content security policy and on having no network code.
-- **Bookmarks:** Tauri 2 has no support for security-scoped bookmarks, so `FileAccess` has its own. They survive restarts and replaced files. A file that is locked when the app starts does not reopen. Session restore in Phase 2 must tell the user why.
+- **Bookmarks:** Tauri 2 has no support for security-scoped bookmarks, so `FileAccess` has its own. They survive restarts and replaced files. A file that is locked when its tab is shown does not open. The tab then says why and offers to try again.
 - Put all of this behind one Rust interface, `FileAccess`, with sandboxed and unrestricted versions.
 
 ### Builds

@@ -21,7 +21,9 @@ export function createCommands(workspace: Workspace, mac: boolean): Command[] {
     { id: 'tab.moveRight', title: 'Move Tab Right', key: 'Mod-Shift-PageDown', mac: '', run: () => workspace.moveActive(1) },
     { id: 'tab.moveLeft', title: 'Move Tab Left', key: 'Mod-Shift-PageUp', mac: '', run: () => workspace.moveActive(-1) },
 
-    // Both ask about unsaved changes. The native menu items would not.
+    { id: 'tab.pin', title: 'Pin or Unpin Tab', run: () => workspace.togglePin() },
+
+    // The native menu items would end the app before everything is written down.
     ...(mac
       ? [
           { id: 'window.close', title: 'Close Window', key: 'Mod-Shift-w', run: () => void workspace.closeWindow() },
@@ -51,6 +53,10 @@ export function createCommands(workspace: Workspace, mac: boolean): Command[] {
       label: LINE_ENDINGS[ending],
       run: () => void workspace.convertLineEndings(ending),
     })),
+
+    // For the bar above the text. They only make sense while it shows something, so no menu has them.
+    { id: 'notice.retry', title: 'Try Again', run: () => workspace.retry() },
+    { id: 'notice.dismiss', title: 'Dismiss', run: () => workspace.dismiss() },
 
     { id: 'help.licenses', title: 'Third-Party Licenses', run: () => void workspace.showLicenses() },
   ];
@@ -99,6 +105,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     separator,
     command('tab.moveRight'),
     command('tab.moveLeft'),
+    command('tab.pin'),
   ];
   const licenses = command('help.licenses');
   if (!mac) {

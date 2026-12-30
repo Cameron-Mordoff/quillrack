@@ -6,7 +6,7 @@ mod session;
 mod shared;
 mod window;
 
-use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, ipc::Channel};
+use tauri::{AppHandle, Manager, RunEvent, ipc::Channel};
 
 use shared::menu;
 
@@ -31,6 +31,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(menu::MenuListener::default())
         .manage(window::Unsaved::default())
+        .manage(window::Asked::default())
         .manage(window::Crashes::default())
         .on_menu_event(window::on_menu)
         .on_window_event(window::on_event)
@@ -40,13 +41,10 @@ pub fn run() {
             let data = harness::data_folder(data);
             app.manage(files::Documents::new(shared::file_access::platform(data.join("backups"))));
             app.manage(session::Session::new(data.join("session")));
+            app.manage(shared::window_place::WindowPlace::new(data.join("window.json")));
             // Not left to Tauri, which would open the window before `Documents` exists.
             for window in &app.config().app.windows {
-                let window = WebviewWindowBuilder::from_config(app.handle(), window)?.build()?;
-                #[cfg(windows)]
-                window::watch_page(&window)?;
-                #[cfg(not(windows))]
-                let _ = window;
+                window::open(app.handle(), window)?;
             }
             #[cfg(target_os = "macos")]
             window::ask_before_quitting(app.handle());
@@ -67,6 +65,7 @@ pub fn run() {
             files::reopen_document_as,
             files::convert_document,
             files::close_document,
+            session::load_document,
             session::read_draft,
             session::save_draft,
             session::save_session,
@@ -74,12 +73,15 @@ pub fn run() {
             window::set_title,
             window::close_window,
             window::quit,
+            window::quitting,
             #[cfg(feature = "harness")]
             harness::harness_scenario,
             #[cfg(feature = "harness")]
             harness::harness_report,
             #[cfg(feature = "harness")]
             harness::harness_close,
+            #[cfg(feature = "harness")]
+            harness::harness_place,
         ])
         .build(tauri::generate_context!());
 
@@ -91,7 +93,7 @@ pub fn run() {
         }
     };
     app.run(|app, event| match event {
-        RunEvent::Exit => app.state::<session::Session>().end(),
+        RunEvent::Exit => window::on_exit(app),
         // A click on the Dock icon.
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => window::reopen(app),

@@ -1,4 +1,5 @@
-//! Brings the open tabs and unsaved text back after a crash. See docs/decisions/0009-recovery.md.
+//! Brings the open tabs and unsaved text back at the next start, also after a crash. See
+//! docs/decisions/0009-recovery.md and 0010-session.md.
 //!
 //! The page says when something changed, and sends unsaved text in pieces. Nothing here ever writes
 //! to the user's own files.
@@ -6,7 +7,7 @@
 mod folder;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
@@ -21,13 +22,16 @@ use tauri::{
 use self::folder::{Draft, Folder, Writer};
 use crate::{
     error::AppError,
-    files::{DocumentInfo, Documents, LineEnding, SavedDocument},
+    files::{DocumentInfo, Documents, LineEnding, Restored, SavedDocument, Unsaved},
 };
 
 #[derive(Default, Serialize, Deserialize)]
 struct List {
     active: usize,
     tabs: Vec<ListedTab>,
+    /// The app ended with everything written down, so nothing can be missing.
+    #[serde(default)]
+    complete: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -35,6 +39,19 @@ struct ListedTab {
     document: SavedDocument,
     /// Unsaved text, and how its lines end.
     draft: Option<(Draft, LineEnding)>,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    place: Place,
+}
+
+/// Where the user was in a text, in the units of the editor. Only the page knows what they mean.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    anchor: u32,
+    head: u32,
+    /// The first line that was visible.
+    top: u32,
 }
 
 /// The texts of one document that are on disk.
@@ -48,9 +65,19 @@ struct Files {
     folder: Folder,
     /// By document ID.
     texts: HashMap<u32, Texts>,
-    /// The page has written its own list since it started. Until then, the files may hold unsaved
-    /// text that nobody has seen, so they must not be cleared.
-    is_current: bool,
+    /// The list that the page wrote last. Before it has written one, the files may hold unsaved text
+    /// that nobody has seen, so they must not be cleared.
+    list: Option<List>,
+}
+
+impl Files {
+    /// Every text that is still needed.
+    fn numbers(&self) -> HashSet<u64> {
+        let numbers = self.texts.values().flat_map(|it| {
+            [it.writing.as_ref().map(|it| it.number), it.complete.as_ref().map(|it| it.number)]
+        });
+        numbers.flatten().collect()
+    }
 }
 
 /// Holds the reason instead if the files cannot be used.
@@ -62,31 +89,50 @@ pub struct OpenTab {
     id: u32,
     /// How the lines of the text it sent last end. `None` if nothing is unsaved.
     draft: Option<LineEnding>,
+    pinned: bool,
+    place: Place,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RestoredTab {
+pub struct StartTab {
     document: DocumentInfo,
-    /// Whether `read_document` has the text on disk.
-    has_file_text: bool,
-    /// If `read_draft` has unsaved text, this is how its lines end.
+    /// `load_document` has to come before anything else.
+    is_waiting: bool,
+    /// If it has unsaved text, this is how its lines end.
     draft: Option<LineEnding>,
+    pinned: bool,
+    place: Place,
 }
 
 /// Everything the page needs when it starts.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Start {
-    empty: DocumentInfo,
-    tabs: Vec<RestoredTab>,
+    /// Never empty.
+    tabs: Vec<StartTab>,
     /// Which of `tabs` to show.
     active: usize,
     failed: Vec<AppError>,
+    /// The last seconds before the end may be missing, for example after a crash.
+    is_cut_off: bool,
     /// Whether unsaved text can be kept from now on.
     can_recover: bool,
     /// Copies of files whose save was cut off, for example by a power cut.
     backups: Vec<PathBuf>,
+}
+
+/// A document that was waiting.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Loaded {
+    document: DocumentInfo,
+    /// Whether `read_document` has the text on disk.
+    has_file_text: bool,
+    /// Whether `read_draft` has unsaved text.
+    has_draft: bool,
+    /// Something the user has to know about it.
+    problem: Option<AppError>,
 }
 
 fn unprotected(source: io::Error) -> AppError {
@@ -95,8 +141,7 @@ fn unprotected(source: io::Error) -> AppError {
 
 impl Session {
     pub fn new(folder: PathBuf) -> Self {
-        let files =
-            Folder::open(folder).map(|folder| Files { folder, texts: HashMap::new(), is_current: false });
+        let files = Folder::open(folder).map(|folder| Files { folder, texts: HashMap::new(), list: None });
         Self(Mutex::new(files.map_err(|error| error.to_string())))
     }
 
@@ -111,13 +156,14 @@ impl Session {
         }
     }
 
-    /// Opens what was open when the app or the page stopped. The page has nothing open yet.
+    /// Lists what was open when the app or the page stopped. The page has nothing open yet. No file is
+    /// read here, so that many tabs start as fast as one.
     pub fn start(&self, documents: &Documents) -> Start {
         documents.close_all();
-        let (mut tabs, mut failed, mut active) = (Vec::new(), Vec::new(), 0);
+        let (mut tabs, mut failed) = (Vec::new(), Vec::new());
         let restored = self.with_files(|files| {
             files.texts.clear();
-            files.is_current = false;
+            files.list = None;
             let list = match files.folder.read_list::<List>() {
                 Ok(list) => list.unwrap_or_default(),
                 Err(_) => {
@@ -125,43 +171,64 @@ impl Session {
                     List::default()
                 }
             };
-            for (index, ListedTab { document, draft }) in list.tabs.into_iter().enumerate() {
-                let mut text = None;
-                if let Some((draft, _)) = &draft {
-                    match files.folder.read_text(draft) {
-                        Ok(found) => text = Some(found),
-                        Err(_) => failed.push(AppError::DamagedDraft {
-                            name: document.name().to_owned(),
-                            kept_at: files.folder.set_aside(Some(draft.number))?,
-                        }),
-                    }
-                }
-                let draft = draft.filter(|_| text.is_some());
-                let (document, has_file_text) = match documents.restore(document, text) {
-                    Ok(restored) => {
-                        failed.extend(restored.problem);
-                        (restored.info, restored.has_file_text)
-                    }
-                    Err(error) => {
-                        failed.push(error);
-                        continue;
-                    }
-                };
-                if index == list.active {
-                    active = tabs.len();
-                }
+            for ListedTab { document, draft, pinned, place } in list.tabs {
+                let document = documents.expect(document);
                 let line_ending = draft.as_ref().map(|(_, line_ending)| *line_ending);
                 if let Some((draft, _)) = draft {
                     files.texts.insert(document.id, Texts { writing: None, complete: Some(draft) });
                 }
-                tabs.push(RestoredTab { document, has_file_text, draft: line_ending });
+                tabs.push(StartTab { document, is_waiting: true, draft: line_ending, pinned, place });
             }
-            Ok(())
+            Ok((list.active, !list.complete))
         });
         let can_recover = restored.is_ok();
-        failed.extend(restored.err());
-        let empty = documents.create("Untitled".to_owned());
-        Start { empty, tabs, active, failed, can_recover, backups: documents.interrupted_saves() }
+        let (active, is_cut_off) = restored.unwrap_or_else(|error| {
+            failed.push(error);
+            (0, false)
+        });
+        if tabs.is_empty() {
+            let document = documents.create("Untitled".to_owned());
+            let place = Place::default();
+            tabs.push(StartTab { document, is_waiting: false, draft: None, pinned: false, place });
+        }
+        let active = active.min(tabs.len() - 1);
+        Start { tabs, active, failed, is_cut_off, can_recover, backups: documents.interrupted_saves() }
+    }
+
+    /// Reads a document that is waiting. `has_text` says that the page has its unsaved text already, and
+    /// only tries again to read the file.
+    fn load(&self, documents: &Documents, id: u32, has_text: bool) -> Result<Loaded, AppError> {
+        let mut damaged = None;
+        let unsaved = if has_text {
+            Unsaved::InEditor
+        } else {
+            self.with_files(|Files { folder, texts, .. }| {
+                let Some(draft) = texts.get(&id).and_then(|it| it.complete.as_ref()) else {
+                    return Ok(Unsaved::None);
+                };
+                Ok(folder.read_text(draft).map_or_else(
+                    |_| {
+                        damaged = Some(draft.number);
+                        Unsaved::None
+                    },
+                    Unsaved::Text,
+                ))
+            })?
+        };
+        let has_draft = matches!(unsaved, Unsaved::Text(_));
+        // If this fails, the page still lists the text as unsaved, so a damaged one has to stay until then.
+        let Restored { info: document, has_file_text, mut problem } = documents.load(id, unsaved)?;
+        if let Some(number) = damaged {
+            let set_aside = self.with_files(|Files { folder, texts, .. }| {
+                texts.remove(&id);
+                folder.set_aside(Some(number))
+            });
+            let name = document.name.clone();
+            problem = Some(
+                set_aside.map_or_else(|error| error, |kept_at| AppError::DamagedDraft { name, kept_at }),
+            );
+        }
+        Ok(Loaded { document, has_file_text, has_draft, problem })
     }
 
     /// One piece of an unsaved text. It counts only once it is complete and in the list.
@@ -184,10 +251,10 @@ impl Session {
 
     /// Writes down which tabs are open, and deletes the texts that are not needed any more.
     fn save_list(&self, documents: &Documents, open: &[OpenTab], active: u32) -> Result<(), AppError> {
-        self.with_files(|Files { folder, texts, is_current }| {
+        self.with_files(|files| {
             let mut list = List::default();
             for tab in open {
-                let draft = match (tab.draft, texts.get_mut(&tab.id)) {
+                let draft = match (tab.draft, files.texts.get_mut(&tab.id)) {
                     (None, None) => None,
                     (None, Some(texts)) => {
                         texts.complete = None;
@@ -207,35 +274,38 @@ impl Session {
                 if tab.id == active {
                     list.active = list.tabs.len();
                 }
-                list.tabs.push(ListedTab { document, draft });
+                list.tabs.push(ListedTab { document, draft, pinned: tab.pinned, place: tab.place });
             }
-            texts.retain(|id, it| documents.is_open(*id) && (it.writing.is_some() || it.complete.is_some()));
-            let numbers = texts.values().flat_map(|it| {
-                [it.writing.as_ref().map(|it| it.number), it.complete.as_ref().map(|it| it.number)]
-            });
-            folder.write_list(&list, &numbers.flatten().collect())?;
-            *is_current = true;
+            files
+                .texts
+                .retain(|id, it| documents.is_open(*id) && (it.writing.is_some() || it.complete.is_some()));
+            files.folder.write_list(&list, &files.numbers())?;
+            files.list = Some(list);
             Ok(())
         })
     }
 
-    /// The user is done with everything that is open. Nothing is written after this.
+    /// The user discarded what is unsaved. Nothing is written after this.
     pub fn clear(&self) {
-        let mut files = self.lock();
-        if let Ok(Files { folder, is_current: true, .. }) = &mut *files
-            && let Err(error) = folder.write_list(&List::default(), &Default::default())
-        {
-            eprintln!("The recovery files could not be cleared: {error}");
-        }
-        *files = Err("Quillrack is closing".to_owned());
+        self.close(|_| List::default(), |_| HashSet::new());
     }
 
-    /// The app ends without the page, for example because Windows shuts down. Unsaved text stays.
+    /// The app ends, and the page has written down everything. Nothing is written after this.
     pub fn end(&self) {
-        let has_unsaved = self.lock().as_ref().is_ok_and(|files| !files.texts.is_empty());
-        if !has_unsaved {
-            self.clear();
+        self.close(|list| List { complete: true, ..list }, Files::numbers);
+    }
+
+    fn close(&self, last: impl FnOnce(List) -> List, keep: impl FnOnce(&Files) -> HashSet<u64>) {
+        let mut files = self.lock();
+        if let Ok(files) = &mut *files
+            && let Some(list) = files.list.take()
+        {
+            let keep = keep(files);
+            if let Err(error) = files.folder.write_list(&last(list), &keep) {
+                eprintln!("The recovery files could not be completed: {error}");
+            }
         }
+        *files = Err("Quillrack is closing".to_owned());
     }
 }
 
@@ -244,7 +314,18 @@ pub fn start(documents: State<'_, Documents>, session: State<'_, Session>) -> St
     session.start(&documents)
 }
 
-/// Hands over the unsaved text of a restored tab once, as UTF-8.
+/// Reads a document that is waiting since the start. If this fails, it can be tried again.
+#[tauri::command(async)]
+pub fn load_document(
+    id: u32,
+    has_text: bool,
+    documents: State<'_, Documents>,
+    session: State<'_, Session>,
+) -> Result<Loaded, AppError> {
+    session.load(&documents, id, has_text)
+}
+
+/// Hands over the unsaved text of a loaded document once, as UTF-8.
 #[tauri::command(async)]
 pub fn read_draft(id: u32, documents: State<'_, Documents>) -> Result<Response, AppError> {
     documents.take_draft(id).map(|text| Response::new(text.into_bytes()))
@@ -301,11 +382,13 @@ mod tests {
         }
 
         fn list(&self, tabs: &[(u32, bool)], active: u32) {
-            let open =
-                |&(id, has_draft): &(u32, bool)| OpenTab { id, draft: has_draft.then_some(LineEnding::Lf) };
-            let open: Vec<_> = tabs.iter().map(open).collect();
+            let open: Vec<_> = tabs.iter().map(|&(id, has_draft)| tab(id, has_draft)).collect();
             self.session.save_list(&self.documents, &open, active).unwrap();
         }
+    }
+
+    fn tab(id: u32, has_draft: bool) -> OpenTab {
+        OpenTab { id, draft: has_draft.then_some(LineEnding::Lf), pinned: false, place: Place::default() }
     }
 
     fn texts(dir: &Path) -> usize {
@@ -320,13 +403,14 @@ mod tests {
         fs::write(&path, "on disk").unwrap();
 
         let (app, start) = App::start(dir.path());
-        assert!(start.tabs.is_empty() && start.failed.is_empty() && start.can_recover);
+        assert!(start.failed.is_empty() && start.can_recover);
+        assert!(matches!(&start.tabs[..], [StartTab { is_waiting: false, document, .. }] if document.is_new));
         let file = app.documents.open(&path).unwrap().id;
         let new = app.documents.create("Untitled 2".into()).id;
         app.keep(new, "old");
         app.keep(new, "typed");
         // The first tab is empty and new, so it does not come back.
-        app.list(&[(start.empty.id, false), (new, true), (file, false)], file);
+        app.list(&[(start.tabs[0].document.id, false), (new, true), (file, false)], file);
         assert_eq!(texts(dir.path()), 1);
         drop(app);
 
@@ -334,12 +418,60 @@ mod tests {
             let (app, start) = App::start(dir.path());
             let names: Vec<_> = start.tabs.iter().map(|tab| tab.document.name.as_str()).collect();
             assert_eq!((names, start.active), (vec!["Untitled 2", "file.txt"], 1));
-            assert_eq!(app.documents.take_draft(start.tabs[0].document.id).unwrap(), "typed");
-            assert_eq!(app.documents.take_text(start.tabs[1].document.id).unwrap(), "on disk");
+            assert!(start.is_cut_off);
+            let [new, file] = [0, 1].map(|index| start.tabs[index].document.id);
+            let loaded = app.session.load(&app.documents, new, false).unwrap();
+            assert!(loaded.has_draft && !loaded.has_file_text && loaded.document.is_new);
+            assert_eq!(app.documents.take_draft(new).unwrap(), "typed");
+            let loaded = app.session.load(&app.documents, file, false).unwrap();
+            assert!(!loaded.has_draft && loaded.has_file_text);
+            assert_eq!(app.documents.take_text(file).unwrap(), "on disk");
             // Ending before the page has taken over must not lose anything either.
             app.session.end();
             app.session.clear();
         }
+    }
+
+    #[test]
+    fn everything_comes_back_after_quitting_even_if_a_tab_was_never_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.txt");
+        fs::write(&path, "on disk").unwrap();
+        let place = Place { anchor: 1, head: 4, top: 2 };
+        let (app, _) = App::start(dir.path());
+        let ids = [app.documents.open(&path).unwrap().id, app.documents.create("new".into()).id];
+        app.keep(ids[1], "typed");
+        let mut open = [tab(ids[0], false), tab(ids[1], true)];
+        (open[0].pinned, open[0].place) = (true, place);
+        app.session.save_list(&app.documents, &open, ids[1]).unwrap();
+        app.session.end();
+        // The page may still be busy.
+        assert!(app.session.save_draft(ids[1], 0, true, b"late").is_err());
+        drop(app);
+        fs::remove_file(&path).unwrap();
+
+        for _ in 0..3 {
+            let (app, start) = App::start(dir.path());
+            assert!(!start.is_cut_off && start.failed.is_empty());
+            let [file, new] = &start.tabs[..] else { panic!("{} tabs", start.tabs.len()) };
+            assert_eq!((file.pinned, file.place, file.draft), (true, place, None));
+            assert_eq!((new.pinned, new.draft, start.active), (false, Some(LineEnding::Lf), 1));
+            let mut open = [tab(file.document.id, false), tab(new.document.id, true)];
+            (open[0].pinned, open[0].place) = (file.pinned, file.place);
+            app.session.save_list(&app.documents, &open, new.document.id).unwrap();
+            app.session.end();
+        }
+        let (app, start) = App::start(dir.path());
+        app.session.load(&app.documents, start.tabs[1].document.id, false).unwrap();
+        assert_eq!(app.documents.take_draft(start.tabs[1].document.id).unwrap(), "typed");
+    }
+
+    #[test]
+    fn a_list_from_before_there_were_pins_still_works() {
+        let old =
+            r#"{"active":0,"tabs":[{"document":{"name":"a","charset":null,"file":null},"draft":null}]}"#;
+        let list: List = serde_json::from_str(old).unwrap();
+        assert!(!list.complete && !list.tabs[0].pinned && list.tabs[0].place == Place::default());
     }
 
     #[test]
@@ -359,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn unsaved_text_survives_a_shutdown_and_only_quitting_discards_it() {
+    fn only_discarding_deletes_unsaved_text() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _) = App::start(dir.path());
         let id = app.documents.create("a".into()).id;
@@ -377,7 +509,8 @@ mod tests {
         assert!(app.session.save_draft(id, 0, true, b"late").is_err());
         assert_eq!(texts(dir.path()), 0);
         drop(app);
-        assert!(App::start(dir.path()).1.tabs.is_empty());
+        let (_app, start) = App::start(dir.path());
+        assert!(matches!(&start.tabs[..], [tab] if !tab.is_waiting && tab.draft.is_none()));
     }
 
     #[test]
@@ -386,11 +519,7 @@ mod tests {
         let (app, _) = App::start(dir.path());
         let id = app.documents.create("a".into()).id;
         // Nothing is listed, and nothing deleted, if the page thinks there is a text and there is none.
-        assert!(
-            app.session
-                .save_list(&app.documents, &[OpenTab { id, draft: Some(LineEnding::Lf) }], id)
-                .is_err()
-        );
+        assert!(app.session.save_list(&app.documents, &[tab(id, true)], id).is_err());
         app.keep(id, "complete");
         app.session.save_draft(id, 0, false, b"half").unwrap();
         app.list(&[(id, true)], id);
@@ -399,6 +528,7 @@ mod tests {
         drop(app);
 
         let (app, start) = App::start(dir.path());
+        app.session.load(&app.documents, start.tabs[0].document.id, false).unwrap();
         assert_eq!(app.documents.take_draft(start.tabs[0].document.id).unwrap(), "complete");
     }
 
@@ -414,10 +544,44 @@ mod tests {
         drop(app);
         fs::write(dir.path().join("session/1.txt"), "tex").unwrap();
 
-        let (_app, start) = App::start(dir.path());
-        assert!(matches!(&start.failed[..], [AppError::DamagedDraft { name, .. }] if name == "file.txt"));
-        assert_eq!((start.tabs[0].draft, start.tabs[1].draft), (None, Some(LineEnding::Lf)));
-        assert_eq!((start.active, start.can_recover), (1, true));
+        let (app, start) = App::start(dir.path());
+        assert!(start.failed.is_empty() && start.can_recover && start.active == 1);
+        let [first, second] = [0, 1]
+            .map(|index| app.session.load(&app.documents, start.tabs[index].document.id, false).unwrap());
+        let Some(AppError::DamagedDraft { name, kept_at }) = first.problem else {
+            panic!("{:?}", first.problem)
+        };
+        assert_eq!((name.as_str(), fs::read(kept_at.join("1.txt")).unwrap()), ("file.txt", b"tex".to_vec()));
+        assert!(!first.has_draft && first.has_file_text);
+        assert!(second.has_draft && second.problem.is_none());
+    }
+
+    #[test]
+    fn a_damaged_text_of_a_missing_file_does_not_stop_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.txt");
+        fs::write(&path, "on disk").unwrap();
+        let (app, _) = App::start(dir.path());
+        let ids = [app.documents.open(&path).unwrap().id, app.documents.create("b".into()).id];
+        ids.iter().for_each(|&id| app.keep(id, "text"));
+        app.list(&ids.map(|id| (id, true)), ids[1]);
+        drop(app);
+        fs::write(dir.path().join("session/1.txt"), "tex").unwrap();
+        fs::remove_file(&path).unwrap();
+
+        let (app, start) = App::start(dir.path());
+        let ids = [0, 1].map(|index| start.tabs[index].document.id);
+        assert!(app.session.load(&app.documents, ids[0], false).is_err());
+        // The page still counts it as unsaved, and everything else has to be written down.
+        app.keep(ids[1], "more text");
+        app.list(&ids.map(|id| (id, true)), ids[1]);
+
+        fs::write(&path, "back").unwrap();
+        let first = app.session.load(&app.documents, ids[0], false).unwrap();
+        assert!(matches!(first.problem, Some(AppError::DamagedDraft { .. })));
+        assert!(!first.has_draft && first.has_file_text);
+        app.list(&[(ids[0], false), (ids[1], true)], ids[1]);
+        assert_eq!(texts(dir.path()), 1);
     }
 
     #[test]
@@ -429,7 +593,7 @@ mod tests {
         first.list(&[(id, true)], id);
 
         let (second, start) = App::start(dir.path());
-        assert!(!start.can_recover && start.tabs.is_empty());
+        assert!(!start.can_recover && !start.is_cut_off && !start.tabs[0].is_waiting);
         assert!(start.failed[0].to_string().contains("another Quillrack is running"));
         second.session.clear();
         assert_eq!(texts(dir.path()), 1);

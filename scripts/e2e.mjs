@@ -1,8 +1,7 @@
 // Opens, edits, undoes and saves every fixture in the real app, then compares the bytes on disk.
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { root, runScenario } from './harness.mjs';
+import { launch, prepare, remove, root, runScenario } from './harness.mjs';
 
 const fixtures = join(root, 'test-fixtures');
 const files = Object.fromEntries(readdirSync(fixtures).map((name) => [name, join(fixtures, name)]));
@@ -27,12 +26,15 @@ const copies = await runScenario({ kind: 'saveAs', saveAs: answers }, { 'lf.txt'
 }));
 
 // Tabs, the questions about unsaved changes, and closing. src/lib/harness.ts goes through these in order.
-const scratch = mkdtempSync(join(tmpdir(), 'quillrack-e2e-'));
+const scratch = prepare();
 const short = 'short\n';
 writeFileSync(join(scratch, 'a.txt'), short);
 writeFileSync(join(scratch, 'long.txt'), Array.from({ length: 1000 }, (_, line) => `line ${line}\n`).join(''));
-const tabs = await runScenario(
-  {
+// A file where the session folder should be. So nothing can be kept, and quitting has to ask.
+mkdirSync(join(scratch, 'app-data'));
+writeFileSync(join(scratch, 'app-data/session'), '');
+const tabs = await (async () => {
+  const { report, stop, ended } = await launch(scratch, {
     kind: 'tabs',
     pick: ['a.txt|long.txt', 'a.txt'],
     saveAs: ['', 'a.txt'],
@@ -40,17 +42,20 @@ const tabs = await runScenario(
       ...['cancel', 'save', 'save', 'discard', 'discard'], // The new file.
       'save', // long.txt
       ...['discard', 'cancel'], // The close button.
-      ...(process.platform === 'darwin' ? ['cancel', 'discard', 'save'] : []),
       ...['discard', 'save'], // Quitting.
     ],
-  },
-  { 'a.txt': join(scratch, 'a.txt'), 'long.txt': join(scratch, 'long.txt') },
-  async (dir, _pid, ended) => ({
-    exitCode: await ended(),
-    names: readdirSync(dir).filter((name) => name.endsWith('.txt')).sort().join(),
-    texts: ['a.txt', 'long.txt'].map((name) => readFileSync(join(dir, name), 'utf8')),
-  }),
-).finally(() => rmSync(scratch, { recursive: true }));
+  });
+  try {
+    return {
+      ...report,
+      exitCode: await ended(),
+      names: readdirSync(scratch).filter((name) => name.endsWith('.txt')).sort().join(),
+      texts: ['a.txt', 'long.txt'].map((name) => readFileSync(join(scratch, name), 'utf8')),
+    };
+  } finally {
+    await stop();
+  }
+})().finally(() => remove(scratch));
 
 const total = Object.keys(files).length;
 console.log(`${total} fixtures: ${report.editable.length} edited and restored, the rest opened read-only`);
@@ -81,4 +86,4 @@ if (tabs.exitCode !== 0 || tabs.names !== 'a.txt,long.txt' || !tabs.long || tabs
 console.log('Every file has its original bytes, and nothing was left behind.');
 console.log('Editing a mixed file kept the endings of the other lines.');
 console.log('New files and Save As wrote the right files, and left the original alone.');
-console.log('Tabs kept their own text, and closing asked about every unsaved change.');
+console.log('Tabs kept their own text, and closing asked about every change that could not be kept.');

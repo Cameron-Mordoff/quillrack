@@ -63,7 +63,15 @@
   >
     {#each workspace.tabs as tab, index (tab)}
       <div
-        class={['tab', { active: tab === workspace.active, edited: tab.edited, moving: isMoving && tab === dragged }]}
+        class={[
+          'tab',
+          {
+            active: tab === workspace.active,
+            edited: tab.edited,
+            pinned: tab.pinned,
+            moving: isMoving && tab === dragged,
+          },
+        ]}
         role="presentation"
         title={fullPath(tab.file)}
         onpointerdown={(event) => press(event, tab)}
@@ -71,15 +79,30 @@
           if (button === 1) void workspace.closeTab(tab);
         }}
       >
+        {#if tab.pinned}
+          <button
+            class="pin"
+            aria-label={`Unpin ${tab.file.name}`}
+            title="Unpin"
+            onpointerdown={(event) => event.stopPropagation()}
+            onclick={() => workspace.togglePin(tab)}
+          >
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 1h4M5 1v4L3 7h6L7 5V1M6 7v4" /></svg>
+          </button>
+        {/if}
         <button class="name" role="tab" aria-selected={tab === workspace.active} onclick={() => workspace.activate(tab)}>
           {tab.file.name}{#if hints[index]}<span class="hint">{hints[index]}</span>{/if}
         </button>
-        <button
-          class="close"
-          aria-label={`Close ${tab.file.name}${tab.edited ? ' (edited)' : ''}`}
-          onpointerdown={(event) => event.stopPropagation()}
-          onclick={() => void workspace.closeTab(tab)}
-        ></button>
+        {#if !tab.pinned}
+          <button
+            class="close"
+            aria-label={`Close ${tab.file.name}${tab.edited ? ' (edited)' : ''}`}
+            onpointerdown={(event) => event.stopPropagation()}
+            onclick={() => void workspace.closeTab(tab)}
+          ></button>
+        {:else if tab.edited}
+          <span class="dot" role="img" aria-label="Edited"></span>
+        {/if}
       </div>
     {/each}
   </div>
@@ -150,9 +173,35 @@
     background: var(--border);
   }
   /* An edited file has a dot where the cross is, until the pointer is there. */
-  .edited .close:not(:hover, :focus-visible)::before {
+  .edited .close:not(:hover, :focus-visible)::before,
+  .dot::before {
     content: '\25cf';
     font-size: 10px;
+  }
+  /* A pinned tab has no cross. */
+  .dot {
+    flex: none;
+    width: 18px;
+    text-align: center;
+  }
+  .pin {
+    display: flex;
+    flex: none;
+    margin-left: 6px;
+    padding: 3px;
+    border-radius: 3px;
+  }
+  .pin:hover {
+    background: var(--border);
+  }
+  .pin svg {
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+  }
+  .pinned .name {
+    padding-left: 4px;
   }
   .new {
     flex: none;

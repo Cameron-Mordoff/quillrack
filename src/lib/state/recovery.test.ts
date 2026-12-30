@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { contents, readEndings, trackLineEndings } from '../editor/line-endings';
 import { Recovery, type OpenTab, type Store } from './recovery';
 
+const PLACE = { anchor: 0, head: 0, top: 0 };
 const EMPTY = EditorState.create({ extensions: trackLineEndings(readEndings('', 'lf')) });
 
 /** Stands in for the workspace and for Rust. */
@@ -13,6 +14,9 @@ class App {
   /** When each text was complete, in ms since the start. */
   written: number[] = [];
   errors: unknown[] = [];
+  /** Whether everything is written down, as often as that changed. */
+  complete: boolean[] = [];
+  lists = 0;
   /** How long Rust takes for each piece. */
   delay = 0;
   broken = false;
@@ -31,6 +35,7 @@ class App {
     },
     saveSession: async (tabs) => {
       if (this.broken) throw new Error('The disk is full');
+      this.lists++;
       this.recovered = Object.fromEntries(tabs.map(({ id, draft }) => [id, draft && (this.#texts.get(id) ?? '?')]));
     },
   };
@@ -38,13 +43,15 @@ class App {
   readonly recovery = new Recovery(
     () => ({ tabs: this.tabs, active: 1 }),
     (error) => this.errors.push(error),
+    (isComplete) => this.complete.push(isComplete),
     this.#store,
   );
 
   type(id: number, insert: string): void {
     const state = (this.#states.get(id) ?? EMPTY).update({ changes: { from: 0, insert } }).state;
     this.#states.set(id, state);
-    this.tabs = [...this.tabs.filter((tab) => tab.id !== id), { id, edited: true, contents: contents(state) }];
+    const tab = { id, edited: true, contents: contents(state), pinned: false, place: PLACE };
+    this.tabs = [...this.tabs.filter((tab) => tab.id !== id), tab];
     this.recovery.typed();
   }
 }
@@ -148,12 +155,86 @@ describe('unsaved text', () => {
     expect(app.recovered[1]).toBe('a');
   });
 
-  it('is not sent again if it was restored and not changed', async () => {
+  it('stays where it is until its tab is loaded, and is sent again only if it changes', async () => {
     app = new App();
     app.type(1, 'a');
-    app.recovery.start(app.tabs.map(({ id, contents }) => [id, contents]));
+    const loaded = app.tabs;
+    app.tabs = app.tabs.map((tab) => ({ ...tab, contents: null }));
+    app.recovery.start([[1, 'crlf']]);
     await wait(5000);
-    expect(app.written).toHaveLength(0);
     expect(app.recovered[1]).toBe('?');
+
+    app.tabs = loaded;
+    if (loaded[0]?.contents) app.recovery.loaded(1, loaded[0].contents);
+    app.recovery.tabsChanged();
+    await wait(5000);
+    expect(app.recovered[1]).toBe('?');
+    expect(app.written).toHaveLength(0);
+    app.type(1, 'b');
+    await wait(1100);
+    expect(app.recovered[1]).toBe('ba');
   });
+});
+
+describe('quitting', () => {
+  it('writes down everything at once, also what is typed meanwhile', async () => {
+    await wait(10);
+    app.delay = 100;
+    app.type(1, 'b');
+    const flushed = app.recovery.flush();
+    await wait(50);
+    app.type(1, 'a');
+    await wait(200);
+    expect(await flushed).toBe(true);
+    expect(app.recovered[1]).toBe('ab');
+  });
+
+  it('waits for what is being written already', async () => {
+    app.delay = 500;
+    app.type(1, 'b');
+    await wait(1100);
+    app.type(1, 'a');
+    const flushed = app.recovery.flush();
+    await wait(2000);
+    expect(await flushed).toBe(true);
+    expect(app.recovered[1]).toBe('ab');
+  });
+
+  it('is not safe if that fails, or if nothing can be kept', async () => {
+    app.type(1, 'a');
+    app.broken = true;
+    expect(await app.recovery.flush()).toBe(false);
+    expect(await app.recovery.flush()).toBe(false);
+    expect(app.errors).toHaveLength(1);
+    app.broken = false;
+    expect(await app.recovery.flush()).toBe(true);
+    expect(app.recovered[1]).toBe('a');
+    expect(await new App().recovery.flush()).toBe(false);
+  });
+
+  it('is known to be safe while everything is written down', async () => {
+    await wait(1100);
+    expect(app.complete).toEqual([true]);
+    app.type(1, 'a');
+    app.type(1, 'b');
+    expect(app.complete).toEqual([true, false]);
+    await wait(1100);
+    expect(app.complete).toEqual([true, false, true]);
+    app.broken = true;
+    app.type(1, 'c');
+    await wait(60_000);
+    expect(app.complete).toEqual([true, false, true, false]);
+  });
+});
+
+it('writes down where the user is, but not for every movement', async () => {
+  await wait(1100);
+  const before = app.lists;
+  for (let ms = 0; ms < 8900; ms += 100) {
+    app.recovery.moved();
+    await wait(100);
+  }
+  expect(app.lists - before).toBe(2);
+  await wait(60_000);
+  expect(app.lists - before).toBe(3);
 });
