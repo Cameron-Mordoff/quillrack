@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { MenuEntry } from '../shared/commands';
-import type { LineEnding } from './editor/line-endings';
+import type { LineEnding, UniformEnding } from './editor/line-endings';
 
 /** Mirrors DocumentInfo in src-tauri/src/files/store.rs. */
 export interface DocumentInfo {
@@ -56,8 +56,19 @@ export interface StartTab {
   place: Place;
 }
 
-/** For a page that starts, before anything else. Rust forgets what an earlier page had open. */
-export const start = () => invoke<Start>('start');
+/** How a new file is written. Mirrors NewFile in src-tauri/src/files/mod.rs. */
+export interface NewFile {
+  encoding: string;
+  bom: boolean;
+  /** Null for what is usual on this system. */
+  lineEnding: UniformEnding | null;
+}
+
+/**
+ * For a page that starts, before it opens anything. Rust forgets what an earlier page had open.
+ * `newFile` is for the empty one that is there if nothing else is.
+ */
+export const start = (newFile: NewFile) => invoke<Start>('start', { newFile });
 
 export interface Loaded {
   document: DocumentInfo;
@@ -96,7 +107,7 @@ export interface SessionTab {
 export const saveSession = (tabs: SessionTab[], active: number) => invoke<void>('save_session', { tabs, active });
 
 /** An empty document. There is no text to read for it. */
-export const newDocument = (name: string) => invoke<DocumentInfo>('new_document', { name });
+export const newDocument = (name: string, kind: NewFile) => invoke<DocumentInfo>('new_document', { name, kind });
 
 /** The licenses of everything in the app that others made. It has no text to read if it was open already. */
 export const openLicenses = () => invoke<DocumentInfo>('open_licenses');
@@ -170,8 +181,28 @@ export const askToSave = (id: number, isMissing: boolean) =>
 /** Asks before a save brings back a file that was deleted. */
 export const askToWriteAgain = (id: number) => invoke<boolean>('ask_to_write_again', { id });
 
-/** Whether quitting now could lose something that is not written down yet. */
-export const setUnsaved = (unsaved: boolean) => invoke<void>('set_unsaved', { unsaved });
+/** Whether quitting now could lose something, and whether the user turned off that unsaved text is kept. */
+export const setUnsaved = (unsaved: boolean, isNeverKept: boolean) =>
+  invoke<void>('set_unsaved', { unsaved, isNeverKept });
+
+/** Mirrors Contents in src-tauri/src/shared/settings_file.rs. */
+export interface SettingsText {
+  /** Null if there is no file. */
+  text: string | null;
+  /** Why it is not a JSON object, or cannot be read. */
+  mistake: { line: number; message: string } | null;
+}
+
+export const readSettings = () => invoke<SettingsText>('read_settings');
+
+/** `before` is the text that was read last. Fails if the file is not like that any more. */
+export const saveSettings = (text: string, before: string | null) => invoke<void>('save_settings', { text, before });
+
+/** Opens the file with the settings like any other. */
+export const openSettings = () => invoke<DocumentInfo>('open_settings');
+
+/** For the title bar, the native menu and dialogs. */
+export const setTheme = (theme: 'system' | 'light' | 'dark') => invoke<void>('set_theme', { theme });
 
 export const setTitle = (title: string) => invoke<void>('set_title', { title });
 

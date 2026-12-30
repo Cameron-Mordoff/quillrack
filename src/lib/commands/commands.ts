@@ -3,10 +3,17 @@ import type { Command, CommandRegistry, MenuEntry, NativeItem } from '../../shar
 import { editTextField } from '../../shared/text-field';
 import { CONVERT_TO, REOPEN_WITH } from '../encodings';
 import type { Search } from '../search/search.svelte';
+import type { Settings } from '../settings/settings.svelte';
 import { LINE_ENDINGS, type Workspace } from '../state/workspace.svelte';
 
+interface App {
+  workspace: Workspace;
+  search: Search;
+  settings: Settings;
+}
+
 /** Everything Quillrack can do, apart from moving the cursor and typing. */
-export function createCommands(workspace: Workspace, search: Search, mac: boolean): Command[] {
+export function createCommands({ workspace, search, settings }: App, mac: boolean): Command[] {
   return [
     { id: 'file.new', title: 'New', key: 'Mod-n', run: () => void workspace.create() },
     { id: 'file.open', title: 'Open…', key: 'Mod-o', run: () => void workspace.open() },
@@ -32,6 +39,17 @@ export function createCommands(workspace: Workspace, search: Search, mac: boolea
           { id: 'app.quit', title: 'Quit Quillrack', key: 'Mod-q', run: () => void workspace.quit() },
         ]
       : [{ id: 'app.quit', title: 'Exit', label: 'E&xit', run: () => void workspace.quit() }]),
+
+    {
+      id: 'app.settings',
+      title: 'Settings…',
+      key: 'Mod-,',
+      run: () => {
+        settings.isOpen = !settings.isOpen;
+        if (!settings.isOpen) workspace.focus();
+      },
+    },
+    { id: 'app.openSettingsFile', title: 'Open Settings File', run: () => void workspace.openSettingsFile() },
 
     { id: 'edit.undo', title: 'Undo', key: 'Mod-z', run: () => editTextField('undo') || workspace.edit(undo) },
     { id: 'edit.redo', title: 'Redo', key: 'Mod-y', mac: 'Mod-Shift-z', run: () => editTextField('redo') || workspace.edit(redo) },
@@ -119,6 +137,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
   const group = (title: string, name: string) =>
     submenu(title, commands.group(name).map(({ id }) => command(id)));
 
+  const settings = [command('app.settings'), command('app.openSettingsFile')];
   const file = submenu('&File', [
     command('file.new'),
     command('file.open'),
@@ -129,7 +148,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     command('file.saveAs'),
     separator,
     command('tab.close'),
-    ...(mac ? [command('window.close')] : [separator, command('app.quit')]),
+    ...(mac ? [command('window.close')] : [separator, ...settings, separator, command('app.quit')]),
   ]);
   const find = [
     command('search.find'),
@@ -174,6 +193,8 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
 
   const app = submenu('Quillrack', [
     native('about'),
+    separator,
+    ...settings,
     separator,
     native('services'),
     separator,

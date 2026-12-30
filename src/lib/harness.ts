@@ -70,6 +70,10 @@ type Step =
   /** Types into a field of the search bar, or presses a key there. */
   | { field: string; text: string }
   | { field: string; press: string; shift?: boolean; ctrl?: boolean; times?: number }
+  /** Changes a field in the settings, as the user does. */
+  | { set: string; to: string | number | boolean }
+  /** Presses a key where the focus is. `code` is what the browser calls the key code. */
+  | { key: string; code: number; ctrl?: boolean; shift?: boolean }
   /** Selects a part of the text, as offsets. */
   | { select: [number, number] }
   /** Types into the text for this many ms, and reports the longest time in which nothing else could happen. */
@@ -513,6 +517,26 @@ async function testTabs(): Promise<object> {
 
 const fields = () => [...document.querySelectorAll<HTMLInputElement>('.bar input')];
 
+const settingsFields = () => [...document.querySelectorAll<HTMLInputElement>('aside :is(input, select)')];
+
+/** What the settings change, and the settings screen if it is open. */
+function lookAtSettings() {
+  const { fontFamily, fontSize } = getComputedStyle(editor().scrollDOM);
+  const { state, lineWrapping } = editor();
+  return {
+    colors: getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)' ? 'light' : 'dark',
+    font: `${fontSize} ${fontFamily.split(',')[0]}`,
+    tabWidth: state.tabSize,
+    wraps: lineWrapping,
+    fields: Object.fromEntries(
+      settingsFields().map(({ name, type, checked, value }) => [name, type === 'checkbox' ? checked : value]),
+    ),
+    isLocked: document.querySelector('aside fieldset:disabled') !== null,
+    problems: [...document.querySelectorAll('aside .problems p')].map((line) => line.textContent),
+    newKey: app.commands.keyOf(app.commands.get('file.new')),
+  };
+}
+
 /** What the user would find, without going to any tab. */
 function look() {
   const { workspace } = app;
@@ -539,6 +563,10 @@ function look() {
     selected: state.sliceDoc(state.selection.main.from, state.selection.main.to),
     marked: [...document.querySelectorAll('.cm-search-match')].map((element) => element.textContent),
     hidden: document.visibilityState === 'hidden',
+    isInText: editor().hasFocus,
+    lineEnding: workspace.active.lineEnding,
+    bom: workspace.active.file.bom,
+    settings: lookAtSettings(),
   };
 }
 
@@ -755,6 +783,19 @@ async function sessionStep(step: Step): Promise<object> {
       const event = { key: step.press, shiftKey: step.shift, ctrlKey: step.ctrl, bubbles: true, cancelable: true };
       for (let i = 0; i < (step.times ?? 1); i++) field.dispatchEvent(new KeyboardEvent('keydown', event));
     }
+  }
+  if ('set' in step) {
+    const field = settingsFields().find(({ name }) => name === step.set);
+    if (!field || field.matches(':disabled')) throw new Error(`The setting ${step.set} cannot be changed`);
+    if (typeof step.to === 'boolean') field.checked = step.to;
+    else field.value = String(step.to);
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    await task(200); // Until it is in the file.
+  }
+  if ('key' in step) {
+    const { key, code: keyCode, ctrl: ctrlKey, shift: shiftKey } = step;
+    const event = { key, keyCode, ctrlKey, shiftKey, bubbles: true, cancelable: true };
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', event));
   }
   if ('select' in step) {
     const [anchor, head] = step.select;

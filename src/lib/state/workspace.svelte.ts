@@ -13,9 +13,10 @@ import {
 } from '../editor/line-endings';
 import { positionOf } from '../editor/position';
 import { replaceText } from '../editor/replace';
-import { changeFileKind, createState, languageOf } from '../editor/setup';
+import { changeFileKind, changePreferences, createState, languageOf, preferences } from '../editor/setup';
 import { decode, encode } from '../editor/text';
 import { encodingLabel } from '../encodings';
+import type { Settings } from '../settings/settings.svelte';
 import {
   acceptNewer,
   askToSave,
@@ -31,6 +32,7 @@ import {
   openBackups,
   openDocuments,
   openLicenses,
+  openSettings,
   quit,
   quitting,
   readDocument,
@@ -79,7 +81,10 @@ export class Workspace {
   );
 
   #view!: EditorView;
+  #isAttached = false;
   #extensions: Extension = [];
+  /** The shortcuts, and what the settings say about the editor. */
+  #preferences: Extension = [];
   #running: Promise<void> = Promise.resolve();
   #leaving = false;
   #isWrittenDown = $state(false);
@@ -91,6 +96,9 @@ export class Workspace {
   #spare?: DocumentInfo;
 
   readonly #start: Start;
+  readonly #settings: Settings;
+  /** What `tellAboutSettings` said last. */
+  #settingsProblem = '';
   readonly recovery = new Recovery(
     () => ({
       tabs: this.tabs.map((tab) => ({
@@ -112,8 +120,9 @@ export class Workspace {
     (tab, onDisk) => this.#found(tab, onDisk),
   );
 
-  constructor(start: Start) {
+  constructor(start: Start, settings: Settings) {
     this.#start = start;
+    this.#settings = settings;
     const state = createState();
     const tabs = start.tabs.map((tab) => Tab.from(tab, state));
     const active = tabs[start.active];
@@ -133,6 +142,7 @@ export class Workspace {
       tab.state = tab.isWaiting ? this.#standIn() : this.#createState(tab.file, '');
     }
     this.#view = new EditorView({ parent: host, state: this.active.state });
+    this.#isAttached = true;
     this.#view.focus();
     this.#restore(this.#start);
     const stop = this.#disk.start();
@@ -140,6 +150,40 @@ export class Workspace {
       stop();
       this.#view.destroy();
     };
+  }
+
+  /** Uses the settings, now and every time they changed. */
+  configure(shortcuts: Extension): void {
+    const { values } = this.#settings;
+    this.#preferences = [shortcuts, preferences(values)];
+    this.recovery.keepsTexts = values.keepUnsavedText;
+    if (!this.#isAttached) return;
+    const effects = changePreferences(this.#preferences);
+    for (const tab of this.tabs) if (tab !== this.active) tab.state = tab.state.update({ effects }).state;
+    this.#view.dispatch({ effects });
+    void this.#loadUnsaved();
+  }
+
+  /** If unsaved text is not kept any more, the only copy of it must not be the one that gets deleted. */
+  async #loadUnsaved(): Promise<void> {
+    for (const tab of this.tabs) {
+      if (!this.recovery.keepsTexts && tab.isWaiting && tab.edited) await this.#load(tab);
+    }
+  }
+
+  /** After each change of the settings. `problem` is empty if there is none, or none any more. */
+  tellAboutSettings(problem: string): void {
+    if (problem) {
+      this.message = problem;
+      this.offer = 'app.openSettingsFile';
+    } else if (this.#settingsProblem && this.message === this.#settingsProblem) {
+      this.#clearMessage();
+    }
+    this.#settingsProblem = problem;
+  }
+
+  focus(): void {
+    this.#view.focus();
   }
 
   #watch(): Extension {
@@ -158,13 +202,14 @@ export class Workspace {
       text: typeof text === 'string' ? { doc: text, ending: file.lineEnding ?? 'lf' } : text,
       file,
       extensions: this.#extensions,
+      preferences: this.#preferences,
     });
   }
 
   /** Shown while a tab loads. Nothing can be typed in it, and nothing of it is ever saved. */
   #standIn(text?: Contents): EditorState {
     const file = { name: '', size: 0, readOnly: 'it is loading' };
-    return createState({ text, file, extensions: this.#extensions });
+    return createState({ text, file, extensions: this.#extensions, preferences: this.#preferences });
   }
 
   #stateOf(tab: Tab): EditorState {
@@ -289,7 +334,9 @@ export class Workspace {
 
   // Opening
 
-  create = () => this.#run(async () => this.#add(await newDocument(this.#newName()), ''));
+  #newDocument = (name: string) => newDocument(name, this.#settings.newFile);
+
+  create = () => this.#run(async () => this.#add(await this.#newDocument(this.#newName()), ''));
 
   open = () => this.#run(async () => this.#openAll(await openDocuments()));
 
@@ -307,6 +354,13 @@ export class Workspace {
     for (const info of documents) await this.#open(info);
     this.message = failed.map(errorMessage).join(' ');
   }
+
+  /** The settings can also be changed as a text. */
+  openSettingsFile = () =>
+    this.#run(async () => {
+      await this.#settings.createFile();
+      await this.#open(await openSettings());
+    });
 
   showLicenses = () => this.#run(async () => this.#open(await openLicenses()));
 
@@ -344,6 +398,7 @@ export class Workspace {
       draft ? [[document.id, draft]] : [],
     );
     if (canRecover) this.recovery.start(drafts);
+    void this.#loadUnsaved();
 
     // Something may have gone wrong already, such as showing the menu.
     const messages = [this.message, ...failed.map(errorMessage)].filter(Boolean);
@@ -443,12 +498,13 @@ export class Workspace {
     const versionOf = (it: OnDisk | undefined) => (it?.state === 'changed' ? it.version : 0);
     const isNews = onDisk?.state !== tab.onDisk?.state || versionOf(onDisk) !== versionOf(tab.onDisk);
     tab.onDisk = onDisk;
-    if (onDisk?.state === 'changed' && !tab.edited) void this.#reload(tab);
+    const reloads = !tab.edited && this.#settings.values.autoReload;
+    if (onDisk?.state === 'changed' && reloads) void this.#reload(tab);
     else if (isNews && onDisk) tab.notice = this.#noticeAbout(tab, onDisk);
     else if (isNews && tab.notice?.isAboutDisk) tab.notice = undefined;
   }
 
-  #noticeAbout({ file: { name, readOnly } }: Tab, onDisk: OnDisk): Notice {
+  #noticeAbout({ edited, file: { name, readOnly } }: Tab, onDisk: OnDisk): Notice {
     const notice = (text: string, commands: string[] = []) => ({ text, commands, isAboutDisk: true });
     if (onDisk.state === 'unreadable') {
       return notice(`"${name}" was changed by another program. This tab has the old text. ${errorMessage(onDisk.problem)}`);
@@ -460,6 +516,10 @@ export class Workspace {
         `"${name}" cannot be found, and neither can its folder. Maybe its drive is not connected. ` +
           'This tab still has the text.',
       );
+    }
+    if (!edited) {
+      const commands = readOnly ? ['notice.reload'] : ['notice.reload', 'notice.keepMine'];
+      return notice(`"${name}" was changed by another program.`, commands);
     }
     const changed = `"${name}" was changed by another program, and you have unsaved changes.`;
     // Undo does not work in a read-only text, so reloading would lose the changes for good.
@@ -586,8 +646,14 @@ export class Workspace {
   quit = () => {
     void quitting();
     return this.#leave(async () => {
-      const isKept = await this.recovery.flush();
-      if (isKept || (await this.#settle(this.tabs))) await quit(!isKept);
+      const { recovery } = this;
+      let isKept = await recovery.flush();
+      if (!isKept || !recovery.keepsTexts) {
+        if (!(await this.#settle(this.tabs))) return;
+        // The files still come back, also those that were just saved.
+        if (!recovery.keepsTexts) isKept = await recovery.flush();
+      }
+      await quit(!isKept);
     });
   };
 
@@ -603,7 +669,7 @@ export class Workspace {
   /** Nothing happens if the user cancels. */
   async #close(tab: Tab): Promise<void> {
     // Made before asking, so that nothing can be typed between the last answer and closing.
-    if (this.tabs.length === 1) this.#spare ??= await newDocument('Untitled');
+    if (this.tabs.length === 1) this.#spare ??= await this.#newDocument('Untitled');
     if (!(await this.#settle([tab]))) return;
 
     const index = this.tabs.indexOf(tab);
@@ -752,6 +818,8 @@ export class Workspace {
   #markSaved(tab: Tab, current: Contents, info: DocumentInfo): void {
     tab.saved = current;
     this.#settled(tab, info);
+    // It may be the file with the settings.
+    void this.#settings.check();
     // Typing may have continued during the save.
     tab.changed(contents(this.#stateOf(tab)));
   }

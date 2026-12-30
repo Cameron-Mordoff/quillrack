@@ -3,6 +3,7 @@ mod files;
 #[cfg(feature = "harness")]
 mod harness;
 mod session;
+mod settings;
 mod shared;
 mod window;
 
@@ -40,11 +41,15 @@ pub fn run() {
             #[cfg(feature = "harness")]
             let data = harness::data_folder(data);
             app.manage(files::Documents::new(shared::file_access::platform(data.join("backups"))));
+            app.manage(shared::settings_file::SettingsFile::new(
+                data.join("settings.json"),
+                shared::file_access::platform(data.join("backups")),
+            ));
             app.manage(session::Session::new(data.join("session")));
             app.manage(shared::window_place::WindowPlace::new(data.join("window.json")));
             // Not left to Tauri, which would open the window before `Documents` exists.
             for window in &app.config().app.windows {
-                window::open(app.handle(), window)?;
+                window::open(app.handle(), &settings::prepare(app.handle(), window))?;
             }
             #[cfg(target_os = "macos")]
             window::ask_before_quitting(app.handle());
@@ -74,6 +79,10 @@ pub fn run() {
             session::read_draft,
             session::save_draft,
             session::save_session,
+            settings::read_settings,
+            settings::save_settings,
+            settings::open_settings,
+            settings::set_theme,
             window::set_unsaved,
             window::set_title,
             window::close_window,

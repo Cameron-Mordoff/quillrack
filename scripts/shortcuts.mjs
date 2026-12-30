@@ -10,7 +10,7 @@ const only = process.argv.slice(2);
 console.log(only.length ? '' : 'The last step replaces what is on your clipboard.\n');
 const { outcomes, userAgent } = await runScenario({ kind: 'shortcuts', only }, {}, undefined, 1200);
 
-const columns = [40, 12, 18, 6, 6, 0];
+const columns = [40, 12, 26, 6, 6, 0];
 const row = (cells) => cells.map((cell, index) => String(cell).padEnd(columns[index])).join('');
 const lines = [userAgent, '', row(['What', 'From', 'Command', 'Page', 'Menu', 'Result'])];
 let failed = 0;

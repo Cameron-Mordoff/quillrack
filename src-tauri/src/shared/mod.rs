@@ -7,4 +7,5 @@ pub mod menu;
 pub mod page_crash_windows;
 #[cfg(target_os = "macos")]
 pub mod quit_macos;
+pub mod settings_file;
 pub mod window_place;

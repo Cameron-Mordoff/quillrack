@@ -59,6 +59,7 @@ export class Recovery {
   /** By document ID. */
   #kept = new Map<number, Kept>();
   #started = false;
+  #keepsTexts = true;
   #running: Promise<void> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #moving: ReturnType<typeof setTimeout> | undefined;
@@ -95,6 +96,22 @@ export class Recovery {
   /** A tab has its unsaved text back, so it need not be sent again. */
   loaded(id: number, contents: Contents): void {
     if (this.#kept.has(id)) this.#kept.set(id, { ending: lineEnding(contents), contents });
+    // Now it is safe to delete it.
+    if (!this.#keepsTexts) this.tabsChanged();
+  }
+
+  get keepsTexts(): boolean {
+    return this.#keepsTexts;
+  }
+
+  /**
+   * The user can turn off that unsaved text is written down. What is there gets deleted, but not before
+   * its tab has it. The tabs themselves are still written down.
+   */
+  set keepsTexts(keepsTexts: boolean) {
+    if (keepsTexts === this.#keepsTexts) return;
+    this.#keepsTexts = keepsTexts;
+    this.tabsChanged();
   }
 
   /** For every change to a text, so it has to be quick. */
@@ -120,7 +137,7 @@ export class Recovery {
     }, MOVED);
   }
 
-  /** Writes down everything now. Returns false if that is not possible. */
+  /** Writes down everything now, apart from what the user does not want. Returns false if that is not possible. */
   async flush(): Promise<boolean> {
     if (!this.#started) return false;
     do {
@@ -135,7 +152,7 @@ export class Recovery {
   }
 
   #tell(): void {
-    const isComplete = this.#started && !this.#waiting && !this.#running && !this.#hasFailed;
+    const isComplete = this.#started && this.#keepsTexts && !this.#waiting && !this.#running && !this.#hasFailed;
     if (isComplete === this.#wasComplete) return;
     this.#wasComplete = isComplete;
     this.#completed(isComplete);
@@ -185,6 +202,7 @@ export class Recovery {
 
   async #writeTexts(): Promise<void> {
     this.#waiting = undefined;
+    if (!this.#keepsTexts) return;
     let length = 0;
     for (const { id, edited, contents } of this.#open().tabs) {
       const kept = this.#kept.get(id);
@@ -217,7 +235,9 @@ export class Recovery {
     this.#listChanged = false;
     const { tabs, active } = this.#open();
     const edited = new Set(tabs.filter((tab) => tab.edited).map(({ id }) => id));
-    for (const id of this.#kept.keys()) if (!edited.has(id)) this.#kept.delete(id);
+    for (const [id, { contents }] of this.#kept) {
+      if (!edited.has(id) || (!this.#keepsTexts && contents)) this.#kept.delete(id);
+    }
     const listed = tabs.map(({ id, pinned, place }) => ({
       id,
       draft: this.#kept.get(id)?.ending ?? null,

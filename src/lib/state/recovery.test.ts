@@ -176,6 +176,60 @@ describe('unsaved text', () => {
   });
 });
 
+describe('if the user does not want unsaved text to be kept', () => {
+  it('is deleted, and nothing new is written', async () => {
+    app.type(1, 'a');
+    await wait(1100);
+    app.recovery.keepsTexts = false;
+    await wait(1);
+    expect(app.recovered).toEqual({ 1: null });
+    app.type(1, 'b');
+    await wait(5000);
+    expect([app.recovered, app.written.length]).toEqual([{ 1: null }, 1]);
+
+    app.recovery.keepsTexts = true;
+    await wait(1100);
+    expect(app.recovered).toEqual({ 1: 'ba' });
+  });
+
+  it('is deleted also if it was just being written', async () => {
+    app.delay = 500;
+    app.type(1, 'a');
+    await wait(1100);
+    app.recovery.keepsTexts = false;
+    await wait(1000);
+    expect(app.recovered).toEqual({ 1: null });
+  });
+
+  it('is not deleted before its tab has it', async () => {
+    app = new App();
+    app.type(1, 'a');
+    const loaded = app.tabs;
+    app.tabs = app.tabs.map((tab) => ({ ...tab, contents: null }));
+    app.recovery.keepsTexts = false;
+    app.recovery.start([[1, 'crlf']]);
+    await wait(5000);
+    expect(app.recovered[1]).toBe('?');
+    app.tabs = loaded;
+    if (loaded[0]?.contents) app.recovery.loaded(1, loaded[0].contents);
+    await wait(1);
+    expect(app.recovered[1]).toBeNull();
+  });
+
+  it('is never said to be safe, but the tabs still are written down', async () => {
+    await wait(1100);
+    app.recovery.keepsTexts = false;
+    expect(app.complete).toEqual([true, false]);
+    app.type(1, 'a');
+    const { lists } = app;
+    expect(await app.recovery.flush()).toBe(true);
+    expect([app.lists - lists, app.recovered[1]]).toEqual([1, null]);
+    app.recovery.keepsTexts = true;
+    await wait(1100);
+    expect(app.complete).toEqual([true, false, true]);
+  });
+});
+
 describe('quitting', () => {
   it('writes down everything at once, also what is typed meanwhile', async () => {
     await wait(10);

@@ -79,6 +79,12 @@ pub enum AppError {
     #[error("The unsaved text of \"{name}\" is damaged. It is kept at {}", kept_at.display())]
     DamagedDraft { name: String, kept_at: PathBuf },
 
+    #[error("The settings could not be saved: {source}")]
+    Settings { source: io::Error },
+
+    #[error("The settings file was changed by another program at the same time. Please try again.")]
+    SettingsChanged,
+
     #[error("The tab has your unsaved text, but \"{name}\" itself could not be read: {reason}")]
     DraftOnly { name: String, reason: String },
 }
@@ -107,6 +113,8 @@ impl AppError {
             Self::DamagedSession { .. } => "damagedSession",
             Self::DamagedDraft { .. } => "damagedDraft",
             Self::DraftOnly { .. } => "draftOnly",
+            Self::Settings { .. } => "settings",
+            Self::SettingsChanged => "settingsChanged",
         }
     }
 }

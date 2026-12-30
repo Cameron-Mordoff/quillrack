@@ -40,18 +40,27 @@ pub fn open(app: &AppHandle, config: &WindowConfig) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Whether closing now could lose something that is not written down yet. The page keeps this up to
-/// date.
+/// The page keeps this up to date.
 #[derive(Default)]
-pub struct Unsaved(AtomicBool);
+pub struct Unsaved {
+    /// Whether closing now could lose something that is not written down yet.
+    now: AtomicBool,
+    /// The user turned off that unsaved text is written down.
+    is_never_kept: AtomicBool,
+}
 
 #[tauri::command]
-pub fn set_unsaved(unsaved: bool, state: State<'_, Unsaved>) {
-    state.0.store(unsaved, Ordering::Relaxed);
+pub fn set_unsaved(unsaved: bool, is_never_kept: bool, state: State<'_, Unsaved>) {
+    state.now.store(unsaved, Ordering::Relaxed);
+    state.is_never_kept.store(is_never_kept, Ordering::Relaxed);
 }
 
 fn is_unsaved(app: &AppHandle) -> bool {
-    app.state::<Unsaved>().0.load(Ordering::Relaxed)
+    app.state::<Unsaved>().now.load(Ordering::Relaxed)
+}
+
+fn is_never_kept(app: &AppHandle) -> bool {
+    app.state::<Unsaved>().is_never_kept.load(Ordering::Relaxed)
 }
 
 pub fn on_event(window: &Window, event: &WindowEvent) {
@@ -91,13 +100,16 @@ fn expect_answer(app: &AppHandle) {
         if !app.state::<Asked>().0.swap(false, Ordering::Relaxed) {
             return;
         }
+        let warning = if is_never_kept(&app) {
+            "Quillrack is not responding. If you close it now, your unsaved changes are lost."
+        } else {
+            "Quillrack is not responding. If you close it now, the last few seconds of your typing may \
+             be lost. Everything before that comes back at the next start."
+        };
         let should_close = !is_unsaved(&app)
             || app
                 .dialog()
-                .message(
-                    "Quillrack is not responding. If you close it now, the last few seconds of your \
-                     typing may be lost. Everything before that comes back at the next start.",
-                )
+                .message(warning)
                 .title("Quillrack")
                 .kind(MessageDialogKind::Warning)
                 .buttons(MessageDialogButtons::OkCancelCustom("Close".to_owned(), "Wait".to_owned()))
@@ -218,8 +230,9 @@ pub fn reload(app: &AppHandle) {
 
 fn give_up(app: &AppHandle) {
     let quitting = app.clone();
+    let kept = if is_never_kept(app) { "" } else { " Your unsaved text is kept." };
     app.dialog()
-        .message("The window stopped working, so Quillrack has to close. Your unsaved text is kept.")
+        .message(format!("The window stopped working, so Quillrack has to close.{kept}"))
         .title("Quillrack")
         .kind(MessageDialogKind::Error)
         .show(move |_| quitting.exit(1));

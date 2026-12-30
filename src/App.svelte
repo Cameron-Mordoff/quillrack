@@ -7,23 +7,25 @@
   import TabBar from './components/TabBar.svelte';
   import { setTitle, setUnsaved } from './lib/ipc';
   import type { Search } from './lib/search/search.svelte';
+  import type { Settings } from './lib/settings/settings.svelte';
   import type { Workspace } from './lib/state/workspace.svelte';
-  import { shortcuts, type CommandRegistry } from './shared/commands';
+  import type { CommandRegistry } from './shared/commands';
 
   interface Props {
     workspace: Workspace;
     search: Search;
+    settings: Settings;
     commands: CommandRegistry;
   }
-  const { workspace, search, commands }: Props = $props();
+  const { workspace, search, settings, commands }: Props = $props();
 
   /** Untracked, or Svelte would build a new editor, without the text, when a value used here changes. */
   const editor: Attachment<HTMLElement> = (host) =>
-    untrack(() => workspace.attach(host, [shortcuts(commands), search.extension]));
+    untrack(() => workspace.attach(host, search.extension));
 
   const { file, edited } = $derived(workspace.active);
   $effect(() => void setTitle(`${edited ? '\u25cf ' : ''}${file.name} - Quillrack`));
-  $effect(() => void setUnsaved(workspace.unsaved));
+  $effect(() => void setUnsaved(workspace.unsaved, !settings.values.keepUnsavedText));
   $effect(() => {
     // Everything that the session holds, apart from the text itself and the place in it.
     for (const tab of workspace.tabs) void [tab.file, tab.edited, tab.pinned, tab === workspace.active];
@@ -33,11 +35,19 @@
 
 <div class="app">
   <TabBar {workspace} {commands} />
-  <main>
-    <NoticeBar {workspace} {commands} />
-    <SearchBar {search} {commands} />
-    <div class="editor" {@attach editor}></div>
-  </main>
+  <div class="middle">
+    <main>
+      <NoticeBar {workspace} {commands} />
+      <SearchBar {search} {commands} />
+      <div class="editor" {@attach editor}></div>
+    </main>
+    {#if settings.isOpen}
+      <!-- Loaded when it is needed, to start faster. -->
+      {#await import('./components/SettingsPanel.svelte') then { default: SettingsPanel }}
+        <SettingsPanel {settings} {workspace} {commands} />
+      {/await}
+    {/if}
+  </div>
   <StatusBar {workspace} {commands} />
 </div>
 
@@ -47,11 +57,17 @@
     flex-direction: column;
     height: 100%;
   }
+  .middle {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
   main {
     display: flex;
     position: relative;
     flex: 1;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
   }
   .editor {
