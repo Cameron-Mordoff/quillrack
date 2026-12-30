@@ -8,6 +8,8 @@ const kept = (dir) => JSON.parse(readFileSync(join(dir, 'app-data/recent.json'),
 /** The names in File > Open Recent, without their folders. */
 const names = ({ recent }) => recent.map((title) => title.split('  (')[0]);
 const CLEAR = 'Clear Recent Files';
+/** Windows needs the sign twice to show it once, and a Mac menu has the name as it is shown. */
+const AND = isMac ? '&' : '&&';
 const open = { command: 'view.palette' };
 
 /** Every command by its name, with the keyboard and the mouse. */
@@ -166,9 +168,9 @@ async function recent() {
       { pick: ['a.txt|b & c.txt|c.txt', 'a.txt'], saveAs: ['named.txt'] },
     );
     equal(names(now.empty), [CLEAR], 'there is nothing yet');
-    equal(names(now.opened), ['c.txt', 'b && c.txt', 'a.txt', CLEAR], 'the last one comes first');
+    equal(names(now.opened), ['c.txt', `b ${AND} c.txt`, 'a.txt', CLEAR], 'the last one comes first');
     check(now.opened.recent[0].endsWith(')') && now.opened.recent[0].includes('('), 'with its folder', now.opened.recent);
-    equal(names(now.again), ['a.txt', 'c.txt', 'b && c.txt', CLEAR], 'none is there twice');
+    equal(names(now.again), ['a.txt', 'c.txt', `b ${AND} c.txt`, CLEAR], 'none is there twice');
     equal([now.reopened.active, now.reopened.text, names(now.reopened)[0]], ['c.txt', 'c\n', 'c.txt'], 'it opens again');
     equal(names(now.saved)[0], 'named.txt', 'a new file is there once it has a name');
     equal(names(now.others), names(now.saved), 'files of the app are not');
