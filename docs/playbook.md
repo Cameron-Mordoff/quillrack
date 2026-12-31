@@ -52,6 +52,9 @@ CI runs the same check with `-- --auto`. An entitlement then grants that one fil
 | Check that something works | `npm run tauri build -- --debug --no-bundle` |
 | Measure performance | `npm run tauri build -- --no-bundle` |
 | Make an installer | `npm run tauri build` |
+| Try something new while you use the installed Quillrack | `npm run build:preview` |
+
+The preview is called "Quillrack Preview". It has its own data folder and runs next to the installed app, so its tabs and settings cannot get mixed up with yours. It is in `src-tauri/target/release`, as `quillrack-preview.exe` on Windows and as `bundle/macos/Quillrack Preview.app` on macOS.
 
 Never measure performance on a debug build.
 

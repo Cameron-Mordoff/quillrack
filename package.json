@@ -12,6 +12,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
     "tauri": "tauri",
+    "build:preview": "tauri build --config src-tauri/tauri.preview.conf.json",
     "build:harness": "tauri build --no-bundle --features harness --config src-tauri/tauri.harness.conf.json",
     "build:sandbox": "tauri build --bundles app --features harness --config src-tauri/tauri.harness.conf.json --config src-tauri/tauri.sandbox.conf.json",
     "mac:sandbox": "bash scripts/mac-sandbox-check.sh",

@@ -21,6 +21,7 @@ Keep this list correct as scripts are added.
 - `npm run tauri dev` - run the app
 - `npm run tauri build` - build installers for the current OS
 - `npm run tauri build -- --debug --no-bundle` - quick build for functional checks, never for performance
+- `npm run build:preview` - the same app as "Quillrack Preview", with its own data, to try next to an installed Quillrack
 - `npm run check` - Svelte and TypeScript checks
 - `npm test` - frontend tests
 - `cargo test --manifest-path src-tauri/Cargo.toml` - Rust tests
