@@ -32,6 +32,7 @@ import type { Settings } from '../settings/settings.svelte';
 import { shortFolder } from '../state/names';
 import type { Palette } from '../state/palette.svelte';
 import { LINE_ENDINGS, type Workspace } from '../state/workspace.svelte';
+import { toolCommands } from './tools';
 
 interface App {
   workspace: Workspace;
@@ -130,6 +131,8 @@ export function createCommands({ workspace, search, settings, palette }: App, ma
       mac: 'Mod-Alt-a',
       run: inText(() => workspace.toggleComment(toggleBlockComment)),
     },
+
+    ...toolCommands(workspace, inText),
 
     {
       id: 'view.palette',
@@ -356,6 +359,21 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
       command('line.comment'),
       command('line.blockComment'),
     ]),
+    submenu('Line Tools', [
+      command('lines.sort'),
+      command('lines.sortDescending'),
+      command('lines.sortByNumber'),
+      command('lines.reverse'),
+      separator,
+      command('lines.removeDuplicates'),
+      command('lines.removeEmpty'),
+      command('lines.trim'),
+      command('lines.join'),
+      separator,
+      command('lines.indentWithSpaces'),
+      command('lines.indentWithTabs'),
+    ]),
+    group('Change Case', 'case'),
     ...(mac ? [separator, submenu('Find', find)] : []),
   ]);
   const byLetter = Map.groupBy(LANGUAGE_CHOICES.more, (id) => (commands.get(id).label ?? '').charAt(0).toUpperCase());

@@ -34,7 +34,7 @@ async function palette() {
         { look: 'last' },
         { palette: 'tog com' },
         { look: 'typed' },
-        { palette: 'dupl' },
+        { palette: 'xqzv' },
         { look: 'nothing' },
         { inPalette: 'Enter' },
         { inPalette: 'Escape' },

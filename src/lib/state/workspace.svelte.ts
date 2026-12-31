@@ -16,6 +16,8 @@ import { findIndent } from '../editor/indent';
 import { allOccurrences, MAX_CURSORS } from '../editor/occurrences';
 import { positionOf } from '../editor/position';
 import { replaceText } from '../editor/replace';
+import { useTool, type Reach, type Tool, type Use } from '../editor/use-tool';
+import { indentWithSpaces, indentWithTabs } from '../tools/lines';
 import {
   changeColors,
   changeIndent,
@@ -241,7 +243,7 @@ export class Workspace {
   }
 
   #watch(): Extension {
-    return EditorView.updateListener.of(({ docChanged, selectionSet, startState, state }) => {
+    return EditorView.updateListener.of(({ docChanged, selectionSet, startState, state, transactions }) => {
       if (docChanged || selectionSet) this.position = positionOf(state);
       if (selectionSet) this.recovery.moved();
       const [before, now] = [contents(startState), contents(state)];
@@ -252,6 +254,9 @@ export class Workspace {
       if (isBlank(before.doc) !== isBlank(now.doc)) {
         active.detected = active.foundIndent = undefined;
         active.look(now.doc);
+      } else if (transactions.some((transaction) => transaction.isUserEvent('undo') || transaction.isUserEvent('redo'))) {
+        // It may have been the indentation that changed.
+        active.foundIndent = findIndent(now.doc) ?? active.foundIndent;
       }
       // An update has to end before the next one.
       if (active.colors !== colors || active.indent !== indent) queueMicrotask(() => this.#adapt(active));
@@ -939,6 +944,32 @@ export class Workspace {
       this.#view.dispatch(convertLineEndings(ending));
       if (tab.textEdited) this.message = `Save to write the file with ${LINE_ENDINGS[ending]} line endings`;
     });
+
+  /** Changes the selected text in one step. `say` tells what that did, also if there was nothing to do. */
+  useTool = (tool: Tool, reach: Reach, say: (use: Use) => string) =>
+    this.#run(async () => {
+      const tab = this.active;
+      if (!(await this.#isEditable(tab)) || tab !== this.active) return;
+      const use = useTool(this.#view.state, tool, reach);
+      if (use?.spec) this.#view.dispatch(use.spec);
+      this.message = this.#passing = use ? say(use) : 'This is too much text for one step. Select a smaller part.';
+    });
+
+  /** For the selected lines, or all of them. */
+  convertIndent = async (to: 'spaces' | 'tabs'): Promise<void> => {
+    const { active, indent } = this;
+    const { tabSize } = this.#view.state;
+    const tool: Tool = (lines) =>
+      to === 'spaces' ? indentWithSpaces(lines, tabSize) : indentWithTabs(lines, indent === '\t' ? tabSize : indent.length);
+    let isDone = false;
+    await this.useTool(tool, 'lines', ({ changed }) => {
+      isDone = changed > 0;
+      if (!changed) return `No line is indented with ${to === 'spaces' ? 'tabs' : 'spaces'}.`;
+      return `The indentation of ${changed.toLocaleString('en')} ${changed === 1 ? 'line' : 'lines'} was changed.`;
+    });
+    // What someone types next gets the new indentation too.
+    if (isDone && active === this.active) this.chooseIndent();
+  };
 
   save = () => this.#run(async () => void (await this.#save(this.active)));
   saveAs = () => this.#run(async () => void (await this.#saveAs(this.active)));

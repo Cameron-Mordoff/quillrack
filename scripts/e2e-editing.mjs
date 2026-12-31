@@ -335,4 +335,83 @@ async function brackets() {
   });
 }
 
-await runTests({ wrapAndWhitespace, zoom, folding, indentation, cursors, brackets }, { chosen: process.argv.slice(2) });
+/** Tools for lines: one step to undo, and every line break stays what it was. */
+async function lineTools() {
+  const files = {
+    'hosts.txt': 'srv10\r\nsrv2\n\nsrv1\r\nsrv2\nweb  \r\n',
+    'tabs.sh': 'if a; then\n\tb\nfi',
+    'plain.txt': 'one\n  two\nthree four\n',
+  };
+  await inFolder(files, async (dir, read) => {
+    const now = await session(
+      dir,
+      [
+        { command: 'file.open' },
+        { show: 'hosts.txt' },
+        { command: 'lines.sortByNumber' },
+        { look: 'sorted' },
+        { command: 'lines.sortByNumber' },
+        { look: 'again' },
+        { command: 'lines.removeDuplicates' },
+        { look: 'unique' },
+        { command: 'lines.removeEmpty' },
+        { look: 'full' },
+        { command: 'lines.trim' },
+        { look: 'trimmed' },
+        { command: 'file.save' },
+        { look: 'saved' },
+        ...Array(4).fill({ command: 'edit.undo' }),
+        { look: 'undone' },
+        { command: 'edit.undo' },
+        { look: 'start' },
+
+        { show: 'tabs.sh' },
+        { command: 'lines.indentWithSpaces' },
+        { look: 'spaces' },
+        { command: 'edit.undo' },
+        { look: 'spacesUndone' },
+        { command: 'edit.redo' },
+        { command: 'lines.indentWithTabs' },
+        { look: 'tabs' },
+
+        { show: 'plain.txt' },
+        { select: [1, 1] },
+        ...(isMac ? [{ command: 'lines.join' }] : [{ key: 'j', code: 74, ctrl: true }]),
+        { look: 'joined' },
+        { command: 'case.upper' },
+        { look: 'word' },
+        { select: [8, 13] },
+        { command: 'case.title' },
+        { look: 'title' },
+        // Not from a field.
+        { command: 'search.find' },
+        ...(isMac ? [] : [{ key: 'j', code: 74, ctrl: true }]),
+        { look: 'field' },
+      ],
+      { pick: ['hosts.txt|tabs.sh|plain.txt'] },
+    );
+    const start = lf(files['hosts.txt']);
+    equal([now.sorted.text, now.sorted.message], ['\nsrv1\nsrv2\nsrv2\nsrv10\nweb  \n', '6 lines were sorted.'], 'numbers count');
+    equal([now.again.text, now.again.message], [now.sorted.text, 'The lines are in this order already.'], 'nothing to do');
+    equal([now.unique.text, now.unique.message], ['\nsrv1\nsrv2\nsrv10\nweb  \n', '1 duplicate line was removed.'], 'one of each');
+    equal([now.full.text, now.full.message], ['srv1\nsrv2\nsrv10\nweb  \n', '1 empty line was removed.'], 'no empty lines');
+    equal(now.trimmed.message, 'Spaces were removed at the end of 1 line.', 'no spaces at the end');
+    // The breaks were CRLF, LF, LF, CRLF, LF, CRLF. The first went with the empty line, and one LF with the second srv2.
+    equal(read('hosts.txt'), 'srv1\nsrv2\nsrv10\nweb\r\n', 'the file has the breaks of the lines that are left');
+    equal(now.saved.edited, [], 'and is saved');
+    equal([now.undone.text, now.undone.lineEnding], [start, 'mixed'], 'one step back for each tool');
+    equal(now.start.text, start, 'and none more');
+
+    equal([now.spaces.text, now.spaces.indent], ['if a; then\n    b\nfi', '4 spaces'], 'spaces instead of tabs, also from now on');
+    equal([now.spacesUndone.text, now.spacesUndone.indent], [files['tabs.sh'], 'Tabs'], 'until that is undone');
+    equal([now.tabs.text, now.tabs.indent], [files['tabs.sh'], 'Tabs'], 'and back');
+    equal(now.tabs.message, 'The indentation of 1 line was changed.', 'with a message');
+
+    equal(now.joined.text, 'one two\nthree four\n', 'the line below comes up');
+    equal(now.word.text, 'ONE two\nthree four\n', 'the word at the cursor');
+    equal([now.title.text, now.title.selected], ['ONE two\nThree four\n', 'Three'], 'only what is selected');
+    equal(now.field.text, now.title.text, 'nothing happens to the text from a field');
+  });
+}
+
+await runTests({ wrapAndWhitespace, zoom, folding, indentation, cursors, brackets, lineTools }, { chosen: process.argv.slice(2) });

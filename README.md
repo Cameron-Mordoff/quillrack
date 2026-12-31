@@ -52,6 +52,7 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 - **143 languages with colors.** Quillrack recognizes PowerShell, YAML, JSON, XML, shell scripts and many more, by their name or by what you paste. If it isn't sure, the text stays plain. You can always pick the language yourself.
 - **Indentation that follows the file.** Quillrack sees if a file uses tabs or two, four or eight spaces, and does the same. New lines start where they belong, also in YAML and PowerShell.
 - **Several cursors.** Add one with Ctrl+click, or select every place with the same text and change all of them at once.
+- **Line tools.** Sort lines, also by number, remove duplicates and empty lines, trim, join, change case, and convert tabs to spaces and back. They work on the selection or the whole file.
 - **Folding, word wrap, zoom and matching brackets.** Blocks, INI sections and `#region` can be folded. Whitespace can be shown, including the special spaces from websites that break a script.
 - **Settings you can read.** Themes, font, tabs or spaces, word wrap, shortcuts and more, in a window or in one JSON file. A mistake in the file is reported with its line and never stops the app. See [all settings](docs/settings.md).
 - **Large files.** Tested with files up to 100 MB.
@@ -61,8 +62,8 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 | Area | What's coming |
 |---|---|
 | **Files** | Opening files from the command line |
-| **Editing** | Column selection, split view, macros, sorting and cleaning up lines |
-| **Search** | Find in folder, with a preview before replacing |
+| **Editing** | Column selection and bookmarks |
+| **Search** | Find in folder |
 | **Languages** | Colors for Bicep, Terraform, KQL, Batch and logs |
 | **IT toolkit** | JSON, XML and YAML validation, Base64, JWT decode, hashes, compare, live log view, CSV columns |
 
@@ -140,7 +141,7 @@ The interface runs in the system's own web view through [Tauri](https://tauri.ap
 - [x] **Phase 0: Prove the stack.** Speed, safe saves and the macOS sandbox
 - [x] **Phase 1: Trustworthy files.** Encodings, line endings, tabs and native menus
 - [ ] **Phase 2: Daily driver.** Session restore, find and replace, themes and settings
-- [ ] **Phase 3: Power editing.** Column mode, macros, split view and find in folder
+- [ ] **Phase 3: Power editing.** Line tools, column mode, bookmarks and find in folder
 - [ ] **Phase 4: IT toolkit.** Built-in tools, compare, log mode and CSV view
 - [ ] **Phase 5: Release.** Mac App Store and Microsoft Store
 

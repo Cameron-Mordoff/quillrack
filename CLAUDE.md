@@ -62,7 +62,7 @@ Keep this list correct as scripts are added.
 
 - Every user action is a named command in one registry. Menus, shortcuts and the command palette all read from it.
 - Use Ctrl on Windows and Cmd on macOS through CodeMirror's `Mod` key. Never hard-code either.
-- Text tools are pure functions, `(input: string, options) => Result`, with no UI or editor imports.
+- Text tools are pure functions, `(input: string, options) => Result`, with no UI or editor imports. Tools for lines take and return a list of lines, and cannot fail.
 - Rust commands return `Result<T, AppError>` with a message a user can act on. No `unwrap()` outside tests.
 - Code in `shared/` folders must not import anything specific to Quillrack. Do not generalize beyond what Quillrack needs today.
 - Record repeatable setup, signing and release steps in `docs/playbook.md`.
