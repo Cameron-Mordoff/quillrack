@@ -1,17 +1,18 @@
-import { ensureSyntaxTree, foldable } from '@codemirror/language';
+import { foldable } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { describe, expect, it, vi } from 'vitest';
 import { known } from '../languages/list';
 
 // The editor's theme asks for a browser, and nothing here needs one.
 vi.stubGlobal('document', { querySelector: () => null });
+// The parser stops after some ms, and would not get far on a busy computer.
+vi.useFakeTimers({ toFake: ['Date'] });
 const { folding } = await import('./folding');
 
 /** Which lines stay visible, for each line that can be folded: `1-3` hides the lines 2 and 3. */
 async function blocks(id: string, ...lines: string[]): Promise<string[]> {
   const { language } = (await known(id).description?.load()) ?? { language: [] };
   const state = EditorState.create({ doc: lines.join('\n'), extensions: [language, folding] });
-  ensureSyntaxTree(state, state.doc.length, 5000);
   return lines.flatMap((_, index) => {
     const line = state.doc.line(index + 1);
     const range = foldable(state, line.from, line.to);

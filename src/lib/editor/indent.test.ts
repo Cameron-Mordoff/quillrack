@@ -1,9 +1,12 @@
 import { insertNewlineAndIndent } from '@codemirror/commands';
-import { ensureSyntaxTree, indentUnit } from '@codemirror/language';
+import { indentUnit } from '@codemirror/language';
 import { EditorState, Text } from '@codemirror/state';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { known } from '../languages/list';
 import { automaticIndent, findIndent } from './indent';
+
+// The parser stops after some ms, and would not get far on a busy computer.
+vi.useFakeTimers({ toFake: ['Date'] });
 
 const find = (...lines: string[]) => findIndent(Text.of(lines));
 
@@ -46,7 +49,6 @@ async function edited(id: string, marked: string, edit: (state: EditorState) => 
     selection: { anchor },
     extensions: [language, indentUnit.of(unit), automaticIndent],
   });
-  ensureSyntaxTree(state, state.doc.length, 5000);
   const now = edit(state);
   const { head } = now.selection.main;
   return `${now.sliceDoc(0, head)}|${now.sliceDoc(head)}`;

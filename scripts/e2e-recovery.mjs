@@ -165,7 +165,7 @@ async function filesThatChanged() {
     await crash(dir, { kind: 'changeAll', files: ['crlf.txt', 'lf.txt'] });
     writeFileSync(join(dir, 'crlf.txt'), 'newer');
     rmSync(join(dir, 'lf.txt'));
-    const { tabs } = await crash(dir, { kind: 'restored' });
+    const { tabs } = await crash(dir, { kind: 'restored', notices: 2 });
     const notice = tabs.map((tab) => tab.notice).join(' ');
     check(tabs.length === 2 && tabs.every(({ edited, text }) => edited && /changed$/.test(text)), 'both texts are back', tabs);
     check(notice.includes('"crlf.txt" was changed by another program'), 'the app names the file that changed', notice);
@@ -222,4 +222,4 @@ const tests = {
   offerBackup,
   startTwice,
 };
-await runTests(tests, { prefix: 'crash: ' });
+await runTests(tests, { prefix: 'crash: ', chosen: process.argv.slice(2) });
