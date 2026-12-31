@@ -1,7 +1,7 @@
 # 0007: One editor for all tabs, and the page decides about closing
 
 Date: 2026-12-29
-Status: accepted
+Status: accepted. Decision 0010 replaces "Closing" for quitting and for closing the window: they ask only if unsaved text cannot be kept.
 
 ## Tabs
 
@@ -30,4 +30,4 @@ On macOS, closing the window hides it and the app keeps running. A click on the 
 ## Not covered
 
 - **Shutting down Windows, a crash or a power cut** ends the app without asking. The next start brings the unsaved text back: see decision 0009.
-- **A page that stops responding while something is unsaved** keeps the window open. The user has to end the app in Task Manager or with Force Quit.
+- **A page that stops responding** kept the window open. Since decision 0010, Windows closes it after 5 seconds, or asks if something is not written down.

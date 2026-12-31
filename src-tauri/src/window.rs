@@ -1,24 +1,47 @@
-//! Closing the window and quitting. Only the page knows what is unsaved, so it gets to ask first.
+//! Closing the window and quitting. The page writes down what is open first, and asks about unsaved
+//! changes only if that is not possible.
 
 use std::{
     sync::{
         Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    thread,
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Manager, State, WebviewWindow, Window, WindowEvent, menu::MenuEvent};
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri::{
+    AppHandle, Manager, State, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, menu::MenuEvent,
+    utils::config::WindowConfig,
+};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 #[cfg(windows)]
 use crate::shared::page_crash_windows::{self, Crash};
-use crate::{session::Session, shared::menu};
+use crate::{
+    session::Session,
+    shared::{menu, window_place::WindowPlace},
+};
 
-/// What the close button runs. On macOS, an app stays open without a window.
-const CLOSE: &str = if cfg!(target_os = "macos") { "window.close" } else { "app.quit" };
+/// Opens a window where it was the last time.
+pub fn open(app: &AppHandle, config: &WindowConfig) -> tauri::Result<()> {
+    let place = app.state::<WindowPlace>();
+    // Hidden at first, so that it does not jump.
+    let window = WebviewWindowBuilder::from_config(app, config)?.visible(!place.is_known()).build()?;
+    if place.is_known() {
+        let restored = place.restore(&window);
+        window.show()?;
+        if let Err(error) = restored {
+            eprintln!("The window could not go back to its place: {error}");
+        }
+    }
+    #[cfg(windows)]
+    watch_page(&window)?;
+    Ok(())
+}
 
-/// Whether there is something to ask about. The page keeps this up to date.
+/// Whether closing now could lose something that is not written down yet. The page keeps this up to
+/// date.
 #[derive(Default)]
 pub struct Unsaved(AtomicBool);
 
@@ -31,24 +54,73 @@ fn is_unsaved(app: &AppHandle) -> bool {
     app.state::<Unsaved>().0.load(Ordering::Relaxed)
 }
 
-/// For the close button and Alt+F4.
 pub fn on_event(window: &Window, event: &WindowEvent) {
-    let WindowEvent::CloseRequested { api, .. } = event else { return };
     let app = window.app_handle();
-    // Without anything unsaved, Windows can close even if the page does not respond.
-    if (cfg!(target_os = "macos") || is_unsaved(app)) && menu::run(app, CLOSE) {
-        api.prevent_close();
+    match event {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => app.state::<WindowPlace>().track(window),
+        // The close button and Alt+F4.
+        WindowEvent::CloseRequested { api, .. } => {
+            if cfg!(target_os = "macos") {
+                // An app stays open without a window there, and so do the tabs.
+                api.prevent_close();
+                let window = window.clone();
+                thread::spawn(move || hide(&window));
+            } else if menu::run(app, "app.quit") {
+                api.prevent_close();
+                expect_answer(app);
+            }
+        }
+        _ => {}
     }
+}
+
+/// Whether the page was asked to quit and has not reacted yet.
+#[derive(Default)]
+pub struct Asked(AtomicBool);
+
+/// Without this, a page that hangs would keep the window open forever.
+fn expect_answer(app: &AppHandle) {
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    if app.state::<Asked>().0.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(PATIENCE);
+        if !app.state::<Asked>().0.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let should_close = !is_unsaved(&app)
+            || app
+                .dialog()
+                .message(
+                    "Quillrack is not responding. If you close it now, the last few seconds of your \
+                     typing may be lost. Everything before that comes back at the next start.",
+                )
+                .title("Quillrack")
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom("Close".to_owned(), "Wait".to_owned()))
+                .blocking_show();
+        if should_close {
+            app.exit(0);
+        }
+    });
+}
+
+/// The page has started to quit. It may still have to ask something, which can take any time.
+#[tauri::command]
+pub fn quitting(asked: State<'_, Asked>) {
+    asked.0.store(false, Ordering::Relaxed);
 }
 
 /// Brings the window back first if it was closed, because every command needs it.
 pub fn on_menu(app: &AppHandle, event: MenuEvent) {
     let id = event.id().0.as_str();
-    let shown = id != "app.quit" && show(app);
-    // The window comes back with an empty new file.
-    if !(shown && id == "file.new") {
-        menu::run(app, id);
+    if id != "app.quit" {
+        show(app);
     }
+    menu::run(app, id);
 }
 
 /// Returns true if the window was closed until now.
@@ -72,15 +144,13 @@ pub fn reopen(app: &AppHandle) {
     }
 }
 
-/// The page has asked about everything unsaved. Not used on Windows, where closing means quitting.
-#[tauri::command(async)]
-pub fn close_window(window: WebviewWindow) -> Result<(), String> {
-    let close = || {
+fn hide(window: &Window) {
+    let hide = || {
         if window.is_fullscreen()? {
             // macOS would leave an empty full-screen space behind.
             window.set_fullscreen(false)?;
             for _ in 0..40 {
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                thread::sleep(Duration::from_millis(50));
                 if !window.is_fullscreen()? {
                     break;
                 }
@@ -88,14 +158,35 @@ pub fn close_window(window: WebviewWindow) -> Result<(), String> {
         }
         window.hide()
     };
-    close().map_err(|error: tauri::Error| error.to_string())
+    if let Err(error) = hide() {
+        eprintln!("The window could not be closed: {error}");
+    }
 }
 
-/// The page has asked about everything unsaved.
+/// Not used on Windows, where closing means quitting. The tabs stay open.
 #[tauri::command(async)]
-pub fn quit(app: AppHandle, session: State<'_, Session>) {
-    session.clear();
+pub fn close_window(window: Window) {
+    hide(&window);
+}
+
+/// The page has written down what is open. If that was not possible, it has asked about everything
+/// unsaved, and `discard` is true.
+#[tauri::command(async)]
+pub fn quit(discard: bool, app: AppHandle, session: State<'_, Session>) {
+    if discard {
+        session.clear();
+    } else {
+        session.end();
+    }
     app.exit(0);
+}
+
+/// The app ends, for whatever reason. The page may not know, for example when Windows shuts down.
+pub fn on_exit(app: &AppHandle) {
+    app.state::<WindowPlace>().save();
+    if !is_unsaved(app) {
+        app.state::<Session>().end();
+    }
 }
 
 /// For when Quillrack is started while it is running already.
@@ -136,7 +227,7 @@ fn give_up(app: &AppHandle) {
 
 /// Tauri has no event on Windows for a page that stopped working, so this asks WebView2.
 #[cfg(windows)]
-pub fn watch_page(window: &WebviewWindow) -> tauri::Result<()> {
+fn watch_page(window: &WebviewWindow) -> tauri::Result<()> {
     let app = window.app_handle().clone();
     window.with_webview(move |webview| {
         let watching = page_crash_windows::watch(&webview.controller(), move |crash| match crash {
@@ -154,7 +245,8 @@ pub fn set_title(title: String, window: WebviewWindow) -> Result<(), String> {
     window.set_title(&title).map_err(|error| error.to_string())
 }
 
-/// For Quit in the Dock and for logging out, which do not go through the menu.
+/// For Quit in the Dock and for logging out, which do not go through the menu. Usually everything is
+/// written down already, and macOS need not wait.
 #[cfg(target_os = "macos")]
 pub fn ask_before_quitting(app: &AppHandle) {
     let app = app.clone();

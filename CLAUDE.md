@@ -29,7 +29,7 @@ Keep this list correct as scripts are added.
 - `npm run notices` - writes the licenses of everything that ships; run it after any dependency or toolchain change, or CI fails
 - `npm run icons` - app icon files from the SVGs in `src-tauri/icons`
 - `npm run build:harness` - release build with the test harness, needed by the next three
-- `npm run e2e` - open, edit and save every fixture in the real app, and test tabs, closing and crash recovery
+- `npm run e2e` - open, edit and save every fixture in the real app, and test tabs, closing, session restore and crash recovery
 - `npm run bench:all` - all benchmarks; `npm run bench` runs one
 - `npm run shortcuts` - guided test of shortcuts and the menu; you press the keys and click
 - `npm run build:sandbox`, then `npm run mac:sandbox` - macOS sandbox check, on a Mac only

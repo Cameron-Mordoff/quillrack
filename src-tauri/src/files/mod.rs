@@ -14,7 +14,7 @@ use tauri::{
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 pub use format::LineEnding;
-pub use store::{DocumentInfo, Documents, SavedDocument};
+pub use store::{DocumentInfo, Documents, Restored, SavedDocument, Unsaved};
 
 use self::charset::Charset;
 use crate::error::AppError;

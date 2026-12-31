@@ -18,12 +18,14 @@
     "allow-reopen-document-as",
     "allow-convert-document",
     "allow-close-document",
+    "allow-load-document",
     "allow-read-draft",
     "allow-save-draft",
     "allow-save-session",
     "allow-set-unsaved",
     "allow-set-title",
     "allow-close-window",
-    "allow-quit"
+    "allow-quit",
+    "allow-quitting"
   ]
 }

@@ -54,12 +54,33 @@ struct OpenDocument {
     token: Option<Vec<u8>>,
     /// Keeps a reopened file accessible in the macOS sandbox until the document is closed.
     access: Option<Box<dyn Send>>,
+    progress: Progress,
+}
+
+/// How far a document from before a restart has come back.
+#[derive(Clone, Copy, PartialEq)]
+enum Progress {
+    /// Nothing was read yet. The rest is what was known before the restart.
+    Waiting,
+    /// The file could not be read, but the editor has unsaved text for it.
+    WithoutFile,
+    Done,
 }
 
 struct ClosedDocument {
     path: PathBuf,
     real_path: Option<PathBuf>,
     access: Option<Box<dyn Send>>,
+    /// For a document that was closed before it was read, and so has no `access`.
+    token: Option<Vec<u8>>,
+}
+
+/// The unsaved text of a document from before a restart.
+pub enum Unsaved {
+    None,
+    Text(String),
+    /// The editor has it already, from an earlier try.
+    InEditor,
 }
 
 /// What it takes to open a document again after a restart, apart from unsaved text.
@@ -77,18 +98,17 @@ struct SavedFile {
     /// For `FileAccess::restore`. The path alone is not enough in the macOS sandbox.
     #[serde(with = "hex")]
     token: Vec<u8>,
-    /// Only to show it if the token does not work any more.
+    /// Only to show it. The token leads to the file.
     path: String,
+    /// To notice that a file is open already, before it was read again.
+    #[serde(default)]
+    real_path: Option<String>,
     charset: Option<Charset>,
     #[serde(with = "hex")]
     on_disk: Hash,
 }
 
 impl SavedDocument {
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
     pub fn has_file(&self) -> bool {
         self.file.is_some()
     }
@@ -137,6 +157,7 @@ impl OpenDocument {
             draft: None,
             token: None,
             access: None,
+            progress: Progress::Done,
         }
     }
 
@@ -173,7 +194,7 @@ impl OpenDocument {
         let charset = self.editable()?;
         // Until the editor has the text, what it sends belongs to an earlier reading of the file,
         // and could be written in the wrong encoding.
-        if self.text.is_some() || self.draft.is_some() {
+        if self.text.is_some() || self.draft.is_some() || self.progress == Progress::Waiting {
             return Err(AppError::InvalidText);
         }
         format::encode(text, charset).map_err(|error| match error {
@@ -315,6 +336,9 @@ impl Documents {
                 continue;
             }
             drop(open);
+            if let Some(restored) = closed.token.and_then(|token| self.access.restore(&token).ok()) {
+                return self.open_with(&restored.path, restored.access).map(Some);
+            }
             return self.open_with(&closed.path, closed.access).map(Some);
         }
     }
@@ -350,6 +374,7 @@ impl Documents {
             draft: None,
             token: None,
             access,
+            progress: Progress::Done,
         })
     }
 
@@ -384,7 +409,7 @@ impl Documents {
         open.get_mut(id)?.draft.take().ok_or(AppError::NotOpen)
     }
 
-    /// What `restore` needs after a restart.
+    /// What `expect` needs after a restart.
     pub fn saved(&self, id: u32) -> Result<SavedDocument, AppError> {
         let mut open = self.lock();
         let document = open.get_mut(id)?;
@@ -395,25 +420,54 @@ impl Documents {
                 .get_or_insert_with(|| self.access.remember(path).unwrap_or_default())
                 .clone(),
             path: path.to_string_lossy().into_owned(),
+            real_path: document.real_path.as_ref().and_then(|path| path.to_str()).map(str::to_owned),
             charset: document.charset_on_disk,
             on_disk: document.on_disk,
         });
         Ok(SavedDocument { name: document.name.clone(), charset: document.charset, file })
     }
 
-    /// Opens a document from before a restart. `draft` is its unsaved text, if it had any. That text
-    /// always comes back, whatever happened to the file. Without one, a file that is gone is an error.
-    pub fn restore(&self, saved: SavedDocument, draft: Option<String>) -> Result<Restored, AppError> {
-        let SavedDocument { name, charset, file } = saved;
-        let charset = charset.unwrap_or_default();
-        let (mut document, problem) = match (file, &draft) {
-            (None, _) => (OpenDocument::new(name, charset), None),
-            (Some(file), None) => (self.read_again(&file)?, None),
-            (Some(file), Some(draft)) => self.read_for_draft(name, charset, file, draft),
+    /// Adds a document from before a restart without looking at its file, which may be on a share that
+    /// takes long to answer. `load` reads it.
+    pub fn expect(&self, saved: SavedDocument) -> DocumentInfo {
+        let mut document = OpenDocument::new(saved.name, Charset::default());
+        document.charset = saved.charset;
+        document.progress = Progress::Waiting;
+        if let Some(file) = saved.file {
+            document.real_path = Some(file.real_path.unwrap_or_else(|| file.path.clone()).into());
+            document.path = Some(file.path.into());
+            document.line_ending = None;
+            document.charset_on_disk = file.charset;
+            document.on_disk = file.on_disk;
+            document.token = Some(file.token);
+        }
+        self.lock().insert(document)
+    }
+
+    /// Reads a document that `expect` added. Unsaved text always comes back, whatever happened to the
+    /// file. Without any, a file that cannot be read is an error. Both can be tried again.
+    pub fn load(&self, id: u32, unsaved: Unsaved) -> Result<Restored, AppError> {
+        if self.lock().get(id)?.progress == Progress::Done {
+            return Err(AppError::NotOpen);
+        }
+        let SavedDocument { name, charset, file } = self.saved(id)?;
+        // Without the lock, because this can take long.
+        let (mut document, problem) = match (file, &unsaved) {
+            (None, _) => (OpenDocument::new(name, charset.unwrap_or_default()), None),
+            (Some(file), Unsaved::None) => (self.read_again(&file)?, None),
+            (Some(file), unsaved) => {
+                let text = if let Unsaved::Text(text) = unsaved { Some(text.as_str()) } else { None };
+                self.read_for_draft(name, charset.unwrap_or_default(), file, text)
+            }
         };
-        document.draft = draft;
+        if let Unsaved::Text(text) = unsaved {
+            document.draft = Some(text);
+        }
         let has_file_text = document.text.is_some();
-        Ok(Restored { info: self.lock().insert(document), has_file_text, problem })
+        let mut open = self.lock();
+        // Fails if it was closed meanwhile.
+        *open.get_mut(id)? = document;
+        Ok(Restored { info: open.get(id)?.info(id), has_file_text, problem })
     }
 
     /// The file as it is now, or only its place on disk if it cannot be edited any more.
@@ -422,7 +476,7 @@ impl Documents {
         name: String,
         charset: Charset,
         file: SavedFile,
-        draft: &str,
+        draft: Option<&str>,
     ) -> (OpenDocument, Option<AppError>) {
         let reason = match self.read_again(&file) {
             Ok(OpenDocument { read_only: Some(reason), .. }) => reason.to_string(),
@@ -430,8 +484,8 @@ impl Documents {
                 document.charset = Some(charset);
                 // The app may have stopped right after saving this very text.
                 let is_saved = || {
-                    let bytes = format::encode(draft.as_bytes(), charset);
-                    bytes.is_ok_and(|bytes| document.on_disk == Hash::from(Sha256::digest(bytes)))
+                    let bytes = draft.and_then(|draft| format::encode(draft.as_bytes(), charset).ok());
+                    bytes.is_some_and(|bytes| document.on_disk == Hash::from(Sha256::digest(bytes)))
                 };
                 if document.on_disk == file.on_disk || is_saved() {
                     return (document, None);
@@ -443,13 +497,13 @@ impl Documents {
             Err(AppError::Open { source, .. }) => source.to_string(),
             Err(error) => error.to_string(),
         };
-        let path = PathBuf::from(file.path);
         let document = OpenDocument {
-            real_path: Some(self.access.real_path(&path)),
-            path: Some(path),
+            real_path: Some(file.real_path.unwrap_or_else(|| file.path.clone()).into()),
+            path: Some(file.path.into()),
             charset_on_disk: file.charset,
             on_disk: file.on_disk,
             token: Some(file.token),
+            progress: Progress::WithoutFile,
             ..OpenDocument::new(name.clone(), charset)
         };
         (document, Some(AppError::DraftOnly { name, reason }))
@@ -487,6 +541,8 @@ impl Documents {
             self.access.replace(path, &bytes).map_err(|error| not_saved(name, error))?;
         }
         document.written(&bytes);
+        // The file is back, and has the text of the editor.
+        document.progress = Progress::Done;
         Ok(is_changed)
     }
 
@@ -527,6 +583,7 @@ impl Documents {
         document.name = name;
         document.access = None;
         document.token = None;
+        document.progress = Progress::Done;
         document.written(bytes);
         Ok(document.info(id))
     }
@@ -557,7 +614,13 @@ impl Documents {
             open.closed.remove(0);
         }
         // Access goes along, or the macOS sandbox would refuse to open the file again.
-        open.closed.push(ClosedDocument { path, real_path: document.real_path, access: document.access });
+        let token = document.token.filter(|_| document.progress == Progress::Waiting);
+        open.closed.push(ClosedDocument {
+            path,
+            real_path: document.real_path,
+            access: document.access,
+            token,
+        });
     }
 }
 
@@ -824,7 +887,8 @@ mod tests {
     fn restart(saved: &SavedDocument, draft: Option<&str>) -> (Documents, Result<Restored, AppError>) {
         let saved = serde_json::from_slice(&serde_json::to_vec(saved).unwrap()).unwrap();
         let documents = documents();
-        let restored = documents.restore(saved, draft.map(str::to_owned));
+        let id = documents.expect(saved).id;
+        let restored = documents.load(id, draft.map_or(Unsaved::None, |text| Unsaved::Text(text.into())));
         (documents, restored)
     }
 
@@ -934,6 +998,91 @@ mod tests {
 
         fs::remove_file(&path).unwrap();
         assert!(matches!(restart(&saved, None).1, Err(AppError::Open { .. })));
+    }
+
+    #[test]
+    fn nothing_is_read_before_it_is_needed() {
+        let (_dir, path) = file_with(b"old\n");
+        let before = documents();
+        let id = before.open(&path).unwrap().id;
+        let saved = || serde_json::to_string(&before.saved(id).unwrap()).unwrap();
+        let expected = saved();
+
+        let after = documents();
+        let info = after.expect(serde_json::from_str(&expected).unwrap());
+        assert_eq!((info.name.as_str(), info.encoding, info.is_new), ("file.txt", Some("UTF-8"), false));
+        // A crash now must not make a difference.
+        assert_eq!(serde_json::to_string(&after.saved(info.id).unwrap()).unwrap(), expected);
+        // The editor shows nothing yet, and that must never get into the file.
+        assert!(matches!(after.save(info.id, b""), Err(AppError::InvalidText)));
+        assert!(matches!(after.encode(info.id, b""), Err(AppError::InvalidText)));
+        assert!(after.take_text(info.id).is_err());
+
+        // It counts as open.
+        assert_eq!(after.open(&path).unwrap().id, info.id);
+        let new = after.create("Untitled".into()).id;
+        assert!(matches!(after.save_as(new, &path, b"new\n"), Err(AppError::OpenElsewhere { .. })));
+
+        // Also after closing it, which needs no text.
+        after.close(info.id);
+        assert!(matches!(after.load(info.id, Unsaved::None), Err(AppError::NotOpen)));
+        let info = after.reopen_closed().unwrap().unwrap();
+        assert_eq!(after.take_text(info.id).unwrap(), "old\n");
+        assert!(after.load(info.id, Unsaved::None).is_err());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_can_be_tried_again() {
+        let (_dir, path) = file_with(b"old\n");
+        let before = documents();
+        let saved = before.saved(before.open(&path).unwrap().id).unwrap();
+        fs::remove_file(&path).unwrap();
+        let after = documents();
+        let id = after.expect(saved).id;
+        for _ in 0..2 {
+            assert!(matches!(after.load(id, Unsaved::None), Err(AppError::Open { .. })));
+        }
+        fs::write(&path, "newer\n").unwrap();
+        let restored = after.load(id, Unsaved::None).unwrap();
+        assert!(restored.info.id == id && restored.problem.is_none());
+        assert_eq!(after.take_text(id).unwrap(), "newer\n");
+        assert!(after.save(id, b"mine\n").unwrap());
+    }
+
+    #[test]
+    fn trying_again_with_unsaved_text_still_protects_a_newer_file() {
+        for (back, is_newer) in [("old\n", false), ("newer\n", true)] {
+            let (_dir, path) = file_with(b"old\n");
+            let before = documents();
+            let saved = before.saved(before.open(&path).unwrap().id).unwrap();
+            fs::remove_file(&path).unwrap();
+            let (after, restored) = restart(&saved, Some("mine\n"));
+            let id = restored.unwrap().info.id;
+            after.take_draft(id).unwrap();
+            let again = after.load(id, Unsaved::InEditor).unwrap();
+            assert!(matches!(again.problem, Some(AppError::DraftOnly { .. })) && !again.has_file_text);
+
+            fs::write(&path, back).unwrap();
+            let again = after.load(id, Unsaved::InEditor).unwrap();
+            assert_eq!(matches!(again.problem, Some(AppError::DraftConflict { .. })), is_newer);
+            assert_eq!(after.take_text(id).unwrap(), back);
+            assert_eq!(after.save(id, b"mine\n").is_ok(), !is_newer);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_another_program_locks_can_be_tried_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_dir, path) = file_with(b"old\n");
+        let before = documents();
+        let saved = before.saved(before.open(&path).unwrap().id).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let after = documents();
+        let id = after.expect(saved).id;
+        assert!(matches!(after.load(id, Unsaved::None), Err(AppError::Open { .. })));
+        drop(lock);
+        assert!(after.load(id, Unsaved::None).unwrap().has_file_text);
     }
 
     #[test]

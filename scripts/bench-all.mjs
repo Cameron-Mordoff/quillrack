@@ -8,6 +8,7 @@ import { root } from './harness.mjs';
 
 const scenarios = [
   'startup',
+  'session json-10mb.json --plain --tabs=20',
   'open json-10mb.json',
   'open json-10mb.json --plain',
   'open one-line-10mb.json',

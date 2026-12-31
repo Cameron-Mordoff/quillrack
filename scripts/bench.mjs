@@ -1,7 +1,9 @@
 // Measures the harness build. Run one scenario at a time, with the PC idle and the window visible.
 //   npm run bench -- startup [runs]
+//   npm run bench -- session <file in bench-data> [runs] [--plain] [--tabs=<n>]
 //   npm run bench -- open   <file in bench-data> [runs] [--plain] [--tabs=<n>]
 //   npm run bench -- typing <file in bench-data> [--plain] [--pace=<ms>] [--parse-ahead]
+// session starts the app with tabs from last time.
 // --plain renames the file to .txt, which turns highlighting off.
 // --tabs opens the file that many times, each in its own tab, and measures the last one.
 // --pace waits after each character. 33 is a held-down key; the default is one per frame.
@@ -9,7 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import { join } from 'node:path';
-import { root, runScenario } from './harness.mjs';
+import { launch, prepare, remove, root, runScenario } from './harness.mjs';
 
 const flags = process.argv.slice(2).filter((arg) => arg.startsWith('--'));
 const [kind, ...rest] = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
@@ -17,9 +19,9 @@ const plain = flags.includes('--plain');
 const pace = Number(flags.find((flag) => flag.startsWith('--pace='))?.slice(7) ?? 0);
 const tabs = Number(flags.find((flag) => flag.startsWith('--tabs='))?.slice(7) ?? 1);
 const source = kind === 'startup' ? null : rest.shift();
-const runs = Number(rest[0] ?? { startup: 10, open: 3, typing: 1 }[kind]);
-if (!['startup', 'open', 'typing'].includes(kind) || (kind !== 'startup' && !source)) {
-  console.error('Usage: npm run bench -- startup | open <file> | typing <file>. See scripts/bench.mjs.');
+const runs = Number(rest[0] ?? { startup: 10, session: 5, open: 3, typing: 1 }[kind]);
+if (!['startup', 'session', 'open', 'typing'].includes(kind) || (kind !== 'startup' && !source)) {
+  console.error('Usage: npm run bench -- startup | session <file> | open <file> | typing <file>. See scripts/bench.mjs.');
   process.exit(2);
 }
 
@@ -68,15 +70,39 @@ const name = plain ? source?.replace(/\.json$/, '.txt') : source;
 const copies = Array.from({ length: source ? tabs : 0 }, (_, index) => (index ? `${index + 1}-${name}` : name));
 const files = Object.fromEntries(copies.map((copy) => [copy, join(root, 'bench-data', source)]));
 const reports = [];
-for (let run = 0; run < runs; run++) {
+
+/** Opens the files once, and then measures the starts after that. */
+async function measureSessions() {
+  const dir = prepare(files);
+  try {
+    const steps = [{ command: 'file.open' }];
+    const first = await launch(dir, { kind: 'session', steps, pick: [copies.join('|')] });
+    await first.ended().finally(first.stop);
+    for (let run = 0; run < runs; run++) {
+      const { report, stop } = await launch(dir, { kind: 'startup' });
+      await stop();
+      check(report);
+    }
+  } finally {
+    remove(dir);
+  }
+}
+
+function check({ visible, focused, ...report }) {
+  if (!visible || !focused) throw new Error('The window was hidden or lost focus, so the timing is not valid');
+  reports.push(report);
+}
+
+if (kind === 'session') await measureSessions();
+for (let run = 0; run < runs && kind !== 'session'; run++) {
   const mac = process.platform === 'darwin';
   const before = new Set(mac && kind === 'open' ? macProcesses().map(([pid]) => pid) : []);
   const scenario = { kind, pace, parseAhead: flags.includes('--parse-ahead') };
-  const { visible, focused, ...report } = await runScenario(scenario, files, (_dir, pid) =>
-    kind === 'open' ? { memoryMb: mac ? macMemory(pid, before) : windowsMemory() } : {},
+  check(
+    await runScenario(scenario, files, (_dir, pid) =>
+      kind === 'open' ? { memoryMb: mac ? macMemory(pid, before) : windowsMemory() } : {},
+    ),
   );
-  if (!visible || !focused) throw new Error('The window was hidden or lost focus, so the timing is not valid');
-  reports.push(report);
 }
 
 const startups = reports.map((report) => report.startup);
@@ -84,7 +110,7 @@ const summary = {
   scenario: [kind, source, ...flags].filter(Boolean).join(' '),
   runs,
   machine: `${os.cpus()[0].model.trim()}, ${Math.round(os.totalmem() / 2 ** 30)} GB, ${os.version()} ${os.release()}`,
-  ...(kind === 'startup' && { fastest: Math.min(...startups), slowest: Math.max(...startups) }),
+  ...(['startup', 'session'].includes(kind) && { fastest: Math.min(...startups), slowest: Math.max(...startups) }),
   median: median(reports),
 };
 console.log(JSON.stringify(summary, null, 2));

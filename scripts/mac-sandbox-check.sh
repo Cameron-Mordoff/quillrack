@@ -66,7 +66,7 @@ launch() {
   grep -q '^HARNESS report=' "$out"
 }
 
-# Usage: append <word> [pause in ms] [true for Save As]
+# Usage: append <word> [pause in ms] [true for Save As, which then opens the first file again]
 append() { printf '{"kind":"append","files":["%s"],"line":"# %s","pause":%s,"copy":%s}' "$name" "$1" "${2:-0}" "${3:-false}"; }
 saved() { grep -q '"message":"Saved"' "$out"; }
 # Without the quarantine mark, which macOS adds to every file that a sandboxed app saves.
@@ -150,8 +150,15 @@ contains "the app now works on the copy" "\"name\":\"$name.copy\""
 check "contents of the copy" "$(cat "$file.copy" 2>&1)" "$text"$'\n# copy'
 check "the original is unchanged" "$(cat "$file")" "$text"
 
-echo "6. A file with a second name (hard link)"
+echo "6. Both tabs after a restart"
 if [ "$pick" = auto ]; then sign main; fi
+QUILLRACK_HARNESS_KEEP=1 launch '{"kind":"restored"}' 40 || true
+contains "the tab of the copy is back" "\"name\":\"$name.copy\""
+contains "with its text" '# copy'
+contains "the tab of the first file is back" "\"name\":\"$name\""
+check "both files could be read" "$(grep -o '"notice":""' "$out" | wc -l | tr -d ' ')" 2
+
+echo "7. A file with a second name (hard link)"
 ln "$file" "$work/link"
 launch "$(append linked)" 40 || true
 text+=$'\n# linked'
@@ -162,7 +169,7 @@ check "permissions" "$(stat -f %Lp "$file")" 750
 contains "no backup was left behind" '^HARNESS backups=0$'
 rm -f "$work/link"
 
-echo "7. For information"
+echo "8. For information"
 buddy 'Set :CFBundleVersion 9.9.9' "$copy/Contents/Info.plist"
 sign main
 launch "$(append rebuilt)" 30 || true

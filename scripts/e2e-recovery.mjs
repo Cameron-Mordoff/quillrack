@@ -171,26 +171,13 @@ async function filesThatChanged() {
     await crash(dir, { kind: 'changeAll', files: ['crlf.txt', 'lf.txt'] });
     writeFileSync(join(dir, 'crlf.txt'), 'newer');
     rmSync(join(dir, 'lf.txt'));
-    const { tabs, message } = await crash(dir, { kind: 'restored' });
+    const { tabs } = await crash(dir, { kind: 'restored' });
+    const notice = tabs.map((tab) => tab.notice).join(' ');
     check(tabs.length === 2 && tabs.every(({ edited, text }) => edited && /changed$/.test(text)), 'both texts are back', tabs);
-    check(message.includes('"crlf.txt" changed on disk'), 'the app names the file that changed', message);
-    check(message.includes('"lf.txt" itself could not be read'), 'the app names the file that is gone', message);
+    check(notice.includes('"crlf.txt" changed on disk'), 'the app names the file that changed', notice);
+    check(notice.includes('"lf.txt" itself could not be read'), 'the app names the file that is gone', notice);
     check(readFileSync(join(dir, 'crlf.txt'), 'utf8') === 'newer', 'the newer file is left alone');
     check(!existsSync(join(dir, 'lf.txt')), 'the deleted file does not come back by itself');
-  });
-}
-
-/** After closing normally, nothing comes back, and "Don't Save" really deletes the text. */
-async function quitNormally() {
-  await inFolder(['lf.txt'], async (dir) => {
-    await crash(dir, { kind: 'changeAll', files: ['lf.txt'] });
-    const { ended } = await launch(dir, { kind: 'quit', answers: ['discard'] });
-    check((await ended()) === 0, 'the app ends by itself');
-    const left = readdirSync(join(dir, 'app-data/session')).filter((name) => name.endsWith('.txt'));
-    check(!left.length, "the text is deleted after Don't Save", left);
-    await sleep(700);
-    const { tabs, message } = await crash(dir, { kind: 'restored' });
-    check(tabs.length === 1 && tabs[0].name === 'Untitled' && !message, 'the next start is empty', { tabs, message });
   });
 }
 
@@ -228,7 +215,6 @@ const pageLosses = await killThePage();
 const losses = await killWhileTyping();
 const restored = await restoreFixtures();
 await filesThatChanged();
-await quitNormally();
 await offerBackup();
 await startTwice();
 console.log(`Stopped ${losses.length} times while typing: lost ${seconds(losses)} seconds.`);
@@ -236,4 +222,4 @@ if (pageLosses.length) console.log(`Only the page stopped ${pageLosses.length} t
 else console.log('SKIPPED: stopping only the page. On a Mac this runs in CI only.');
 console.log(`${restored} changed files came back after a crash, and undo led back to their original bytes.`);
 console.log('Files that changed or disappeared were left alone, and their unsaved text came back.');
-console.log('Quitting leaves nothing behind, a backup opens with one click, and a second app does no harm.');
+console.log('A backup opens with one click, and a second app does no harm.');

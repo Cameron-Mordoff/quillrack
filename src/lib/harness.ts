@@ -10,6 +10,7 @@ import { checkShortcuts, testShortcuts } from './harness-shortcuts';
 import type { Workspace } from './state/workspace.svelte';
 
 type Scenario =
+  /** `shownAfter` in the result is how long after the first frame the text of the tab was visible. */
   | { kind: 'startup' }
   /** Opens all the files, and measures the last one. */
   | { kind: 'open'; files: string[] }
@@ -28,11 +29,11 @@ type Scenario =
   /**
    * Adds `line` at the end and saves. The result holds the message the user would see.
    * `pause` is how long to wait in ms once the file is open, so the script can change it first.
-   * `copy` uses Save As.
+   * `copy` uses Save As, and then opens the file again, so that there are two tabs.
    */
   | { kind: 'append'; files: [string]; line: string; pause: number; copy?: boolean };
 
-/** For scripts/e2e-recovery.mjs. All of them report the tabs that came back. */
+/** For scripts/e2e-recovery.mjs and e2e-session.mjs. All of them report the tabs that came back. */
 type RecoveryScenario =
   | { kind: 'restored' }
   /** Goes on typing until the app is stopped. If no tabs came back, it opens the files first. */
@@ -43,7 +44,26 @@ type RecoveryScenario =
   | { kind: 'undoAll' }
   /** Presses the button that comes with the message. */
   | { kind: 'takeOffer' }
-  | { kind: 'quit' };
+  | { kind: 'quit' }
+  /** Runs these one after the other. See `sessionStep`. Quits at the end, unless one of them hangs. */
+  | { kind: 'session'; steps: Step[] };
+
+type Step =
+  /** Any command, as if picked in the menu. */
+  | { command: string }
+  | { show: string }
+  | { type: string }
+  /** Puts the cursor and the top of the window at the start of these lines. */
+  | { cursor: number; top: number }
+  /** Moves the window: x, y, width, height and whether it is maximized. */
+  | { place: WindowPlace }
+  | { wait: number }
+  /** Reports what the user would see, under this name. */
+  | { look: string }
+  /** The system closes the window. `hang` keeps the page busy forever, so it cannot answer. */
+  | { close: 'normal' | 'hang' };
+
+type WindowPlace = [number, number, number, number, boolean];
 
 /** The file that `changeAll` also converts. */
 const CONVERTED = 'lf.txt';
@@ -86,7 +106,7 @@ function expectTab(name: string | undefined, edited = false): void {
   if (shown !== expected) throw new Error(`Expected the tab ${expected}, got ${shown}. ${text('.message')}`);
 }
 
-const idle = () => until(() => !app.workspace.busy, 'the app to be idle');
+const idle = () => until(() => !app.workspace.busy && !app.workspace.active.loading, 'the app to be idle');
 
 /**
  * Runs a command the way the native menu does. Waits for the page to update, or the message from
@@ -363,7 +383,7 @@ async function testTabs(): Promise<object> {
   };
   /** Asks for closing the way the system does. The page answers through the workspace. */
   const systemClose = async (quit: boolean) => {
-    await invoke('harness_close', { quit });
+    await invoke('harness_close', { quit, later: false });
     await task(100);
     await idle();
   };
@@ -448,47 +468,70 @@ async function testTabs(): Promise<object> {
   expectTabs('a.txt,long.txt', 'long.txt');
   expectText(`${long}saved by closing\n`);
 
-  // The system's close button asks about every tab, and one Cancel keeps them all.
+  // Nothing can be kept in this test, so quitting asks about every tab, and one Cancel keeps them all.
   await type('second\n');
   await run('tab.next');
   await type('never saved\n');
-  await systemClose(false); // Don't Save, then Cancel.
+  await systemClose(true); // Don't Save, then Cancel.
   expectTabs('a.txt,long.txt', 'long.txt', true);
 
   if (isMac) {
-    await systemClose(true); // Cancel.
-    expectTabs('a.txt,long.txt', 'a.txt', true);
-    // The app stays open without a window, and the files can be opened again.
-    await systemClose(false); // Don't Save, then Save.
-    expectTabs('Untitled', 'Untitled');
+    // The app and its tabs stay open without a window, and nothing is asked.
+    await run('window.close');
     await until(() => document.visibilityState === 'hidden', 'the window to close');
-    await run('file.reopen');
-    await run('file.reopen');
-    expectTabs('long.txt,a.txt', 'a.txt');
-    expectText(a);
-    await run('tab.moveLeft');
-    await type('never saved\n');
-    await run('tab.next');
-    await type('third\n');
+    expectTabs('a.txt,long.txt', 'long.txt', true);
   }
   // runHarness now quits: Don't Save for a.txt, then Save for long.txt.
   return { long: app.workspace.tabs[1] === app.workspace.active ? view.state.doc.toString() : '' };
 }
 
-/** What the user would find. */
-function openTabs() {
-  const { tabs, active } = app.workspace;
+/** What the user would find, without going to any tab. */
+function look() {
+  const { workspace } = app;
+  const { state, scrollDOM } = editor();
+  const top = editor().lineBlockAtHeight(scrollDOM.getBoundingClientRect().top - editor().documentTop);
+  return {
+    tabs: workspace.tabs.map((tab) => tab.file.name),
+    shown: [...document.querySelectorAll('.tab .name')].map((tab) => tab.textContent?.trim()),
+    active: workspace.active.file.name,
+    waiting: workspace.tabs.filter((tab) => tab.isWaiting).map((tab) => tab.file.name),
+    edited: workspace.tabs.filter((tab) => tab.edited).map((tab) => tab.file.name),
+    pinned: document.querySelectorAll('.tab.pinned .pin').length,
+    text: state.doc.length > 1000 ? state.doc.length : state.doc.toString(),
+    readOnly: state.readOnly,
+    cursor: state.doc.lineAt(state.selection.main.head).number,
+    top: state.doc.lineAt(top.from).number,
+    notice: text('.notice span'),
+    buttons: [...document.querySelectorAll('.notice button')].map((button) => button.textContent.trim()),
+    message: text('.message'),
+    hidden: document.visibilityState === 'hidden',
+  };
+}
+
+/** Every tab with its text, which loads all of them. */
+async function openTabs() {
+  const { workspace } = app;
+  const { tabs, active } = workspace;
+  const message = text('.message');
+  for (const tab of tabs) {
+    if (!tab.isWaiting) continue;
+    workspace.activate(tab);
+    await until(() => !tab.loading, `${tab.file.name} to load`);
+  }
+  workspace.activate(active);
+  await task();
   const shown = tabs.map((tab) => ({
     name: tab.file.name,
     active: tab === active,
     edited: tab.edited,
+    notice: tab.notice?.text ?? '',
     encoding: tab.file.encoding,
     bom: tab.file.bom,
     converted: tab.file.converted,
     lineEnding: tab.lineEnding,
     text: fileText(contents(tab === active ? editor().state : tab.state)),
   }));
-  return { tabs: shown, message: text('.message') };
+  return { tabs: shown, message };
 }
 
 const append = (insert: string) => {
@@ -501,7 +544,7 @@ const append = (insert: string) => {
  * then see if one is missing, and how much typing was lost.
  */
 async function keepTyping(): Promise<void> {
-  const { tabs } = openTabs();
+  const { tabs } = await openTabs();
   let number = tabs.flatMap((tab) => tab.text.match(/^#\d+ /gm) ?? []).length;
   for (;;) {
     for (let i = 0; i < 20; i++, await task(20)) append(`#${number++} ${Date.now()}\n`);
@@ -509,9 +552,40 @@ async function keepTyping(): Promise<void> {
   }
 }
 
+async function sessionStep(step: Step): Promise<object> {
+  const { workspace } = app;
+  if ('command' in step) await command(step.command);
+  if ('show' in step) {
+    const tab = workspace.tabs.find(({ file }) => file.name === step.show);
+    if (!tab) throw new Error(`There is no tab ${step.show}`);
+    workspace.activate(tab);
+  }
+  if ('type' in step) append(step.type);
+  if ('cursor' in step) {
+    const view = editor();
+    const start = (line: number) => view.state.doc.line(line).from;
+    view.dispatch({
+      selection: { anchor: start(step.cursor) },
+      effects: EditorView.scrollIntoView(start(step.top), { y: 'start', yMargin: 0 }),
+    });
+  }
+  if ('wait' in step) await task(step.wait);
+  await task();
+  await idle();
+  if (!document.hidden) for (let i = 0; i < 3; i++) await painted();
+  if ('place' in step) await invoke('harness_place', { to: step.place });
+  if ('look' in step) return { [step.look]: { ...look(), place: await invoke('harness_place', { to: null }) } };
+  return {};
+}
+
 async function testRecovery(scenario: RecoveryScenario): Promise<object> {
   const { workspace } = app;
-  const restored = openTabs();
+  if (scenario.kind === 'session') {
+    let result = {};
+    for (const step of scenario.steps) result = { ...result, ...(await sessionStep(step)) };
+    return result;
+  }
+  const restored = await openTabs();
   switch (scenario.kind) {
     case 'restored':
     case 'quit':
@@ -521,7 +595,7 @@ async function testRecovery(scenario: RecoveryScenario): Promise<object> {
       if (restored.tabs.length > 1) return restored;
       append('new file\n');
       for (const file of scenario.files) await openFile(file);
-      return openTabs();
+      return await openTabs();
 
     case 'changeAll':
       for (const file of scenario.files) {
@@ -530,7 +604,7 @@ async function testRecovery(scenario: RecoveryScenario): Promise<object> {
         if (file === CONVERTED) await pick('Encoding', 'Convert to', 'UTF-16 LE with BOM');
       }
       await task(3000);
-      return openTabs();
+      return await openTabs();
 
     case 'undoAll':
       for (const tab of workspace.tabs) {
@@ -549,13 +623,13 @@ async function testRecovery(scenario: RecoveryScenario): Promise<object> {
       document.querySelector<HTMLButtonElement>('footer button')?.click();
       await task();
       await idle();
-      return { ...restored, after: openTabs() };
+      return { ...restored, after: await openTabs() };
   }
 }
 
 async function run(scenario: Scenario | RecoveryScenario): Promise<object> {
-  if (scenario.kind === 'startup') return {};
-  await idle(); // The app restores tabs first.
+  await idle(); // The visible tab loads first.
+  if (scenario.kind === 'startup') return { shownAt: (await painted()) + performance.timeOrigin };
 
   if (scenario.kind === 'roundtrip') {
     // Such as a menu that could not be shown.
@@ -578,7 +652,13 @@ async function run(scenario: Scenario | RecoveryScenario): Promise<object> {
     const insert = `${scenario.line}\n`;
     view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: 'input.type' });
     const message = scenario.copy ? await runSave('file.saveAs', 300) : await runSave();
-    return { message, name: tabName() };
+    const result = { message, name: tabName() };
+    if (scenario.copy) {
+      await command('file.open');
+      await idle();
+      await task(3000); // Until the session is written down.
+    }
+    return result;
   }
 
   if (scenario.kind === 'tabs') return testTabs();
@@ -605,6 +685,13 @@ async function run(scenario: Scenario | RecoveryScenario): Promise<object> {
   };
 }
 
+async function endSession(last: Step | undefined): Promise<void> {
+  if (!last || !('close' in last)) return command('app.quit');
+  const hangs = last.close === 'hang';
+  await invoke('harness_close', { quit: true, later: hangs });
+  while (hangs);
+}
+
 /** `ready` is the wall-clock time at which the empty editor had been drawn and focused. */
 export async function runHarness(ready: number, handedOver: App): Promise<void> {
   app = handedOver;
@@ -619,7 +706,8 @@ export async function runHarness(ready: number, handedOver: App): Promise<void> 
   const parsed = JSON.parse(scenario) as Scenario | RecoveryScenario;
   const result = await run(parsed).catch((error: unknown) => ({ error: String(error) }));
   await invoke('harness_report', { report: JSON.stringify({ ...context, ...result }) });
-  if (parsed.kind === 'tabs') await invoke('harness_close', { quit: true });
+  if (parsed.kind === 'tabs') await invoke('harness_close', { quit: true, later: false });
   if (parsed.kind === 'quit') await command('app.quit');
+  if (parsed.kind === 'session') await endSession(parsed.steps.at(-1));
   if (parsed.kind === 'keepTyping') await keepTyping();
 }

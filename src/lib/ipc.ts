@@ -24,32 +24,58 @@ export interface DocumentInfo {
 
 /** Mirrors Start in src-tauri/src/session/mod.rs. */
 export interface Start {
-  /** A new document, for the case that there is nothing else to show. */
-  empty: DocumentInfo;
-  /** What was open when the app or the page stopped without closing. */
-  tabs: RestoredTab[];
+  /** What was open at the end, or an empty new file. Never empty. */
+  tabs: StartTab[];
   /** Which of `tabs` to show. */
   active: number;
   /** Errors for `errorMessage`. */
   failed: unknown[];
+  /** The last seconds before the end may be missing, for example after a crash. */
+  isCutOff: boolean;
   /** Whether unsaved text can be kept from now on. */
   canRecover: boolean;
   /** Where the originals are of files whose save was cut off, for example by a power cut. */
   backups: string[];
 }
 
-export interface RestoredTab {
+/** Where the user was in a text, as offsets in the editor. */
+export interface Place {
+  anchor: number;
+  head: number;
+  /** The start of the first line that was visible. */
+  top: number;
+}
+
+export interface StartTab {
   document: DocumentInfo;
-  /** Whether `readDocument` has the text on disk. */
-  hasFileText: boolean;
-  /** How the lines of its unsaved text end. Null if there is none for `readDraft`. */
+  /** `loadDocument` has to come before anything else. */
+  isWaiting: boolean;
+  /** How the lines of its unsaved text end. Null if it has none. */
   draft: LineEnding | null;
+  pinned: boolean;
+  place: Place;
 }
 
 /** For a page that starts, before anything else. Rust forgets what an earlier page had open. */
 export const start = () => invoke<Start>('start');
 
-/** The unsaved text of a restored tab. Works once, because Rust hands it over. */
+export interface Loaded {
+  document: DocumentInfo;
+  /** Whether `readDocument` has the text on disk. */
+  hasFileText: boolean;
+  /** Whether `readDraft` has unsaved text. */
+  hasDraft: boolean;
+  /** An error for `errorMessage` that did not stop the document from loading. */
+  problem: unknown;
+}
+
+/**
+ * Reads a document that is waiting. Fails if there is nothing to show, and can then be tried again.
+ * `hasText` says that the editor has the unsaved text already, and only the file is missing.
+ */
+export const loadDocument = (id: number, hasText: boolean) => invoke<Loaded>('load_document', { id, hasText });
+
+/** The unsaved text of a loaded document. Works once, because Rust hands it over. */
 export const readDraft = (id: number) => invoke<ArrayBuffer>('read_draft', { id });
 
 /** Sends a piece of an unsaved text. It counts from the next `saveSession` after the last piece. */
@@ -58,9 +84,16 @@ export const saveDraft = (id: number, offset: number, isLast: boolean, piece: Ui
     headers: { 'document-id': String(id), 'draft-offset': String(offset), ...(isLast && { 'draft-last': '1' }) },
   });
 
-/** Writes down what is open. `draft` is how the lines of the text sent last end, if it is still unsaved. */
-export const saveSession = (tabs: { id: number; draft: LineEnding | null }[], active: number) =>
-  invoke<void>('save_session', { tabs, active });
+export interface SessionTab {
+  id: number;
+  /** How the lines of the text sent last end, if it is still unsaved. */
+  draft: LineEnding | null;
+  pinned: boolean;
+  place: Place;
+}
+
+/** Writes down what is open. */
+export const saveSession = (tabs: SessionTab[], active: number) => invoke<void>('save_session', { tabs, active });
 
 /** An empty document. There is no text to read for it. */
 export const newDocument = (name: string) => invoke<DocumentInfo>('new_document', { name });
@@ -108,16 +141,19 @@ export const closeDocument = (id: number) => invoke<void>('close_document', { id
 /** Asks what to do with the unsaved changes in a document. */
 export const askToSave = (id: number) => invoke<'save' | 'discard' | 'cancel'>('ask_to_save', { id });
 
-/** Whether Rust has to let the page ask before the window closes or the app quits. */
+/** Whether quitting now could lose something that is not written down yet. */
 export const setUnsaved = (unsaved: boolean) => invoke<void>('set_unsaved', { unsaved });
 
 export const setTitle = (title: string) => invoke<void>('set_title', { title });
 
-/** Only for macOS, where the app stays open. Does not ask about unsaved changes. */
+/** Only for macOS, where the app stays open, and the tabs too. */
 export const closeWindow = () => invoke<void>('close_window');
 
-/** Does not ask about unsaved changes. */
-export const quit = () => invoke<void>('quit');
+/** Does not ask about unsaved changes. `discard` deletes the text that was kept of them. */
+export const quit = (discard: boolean) => invoke<void>('quit', { discard });
+
+/** Tells Rust that the page is alive and quits as soon as it can. */
+export const quitting = () => invoke<void>('quitting');
 
 /** Shows the native menu. `ran` gets the ID of each command that is picked in it. */
 export const setMenu = (menu: MenuEntry[], ran: (id: string) => void) =>
