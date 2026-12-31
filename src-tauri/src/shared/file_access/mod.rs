@@ -4,6 +4,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 mod in_place;
@@ -51,9 +52,23 @@ pub struct Restored {
     pub access: Option<Box<dyn Send>>,
 }
 
+/// Tells without reading a file whether it was probably changed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stamp {
+    pub size: u64,
+    /// `None` if the file system does not know.
+    pub modified: Option<SystemTime>,
+}
+
 pub trait FileAccess: Send + Sync {
-    fn size(&self, path: &Path) -> io::Result<u64> {
-        fs::metadata(path).map(|meta| meta.len())
+    fn stamp(&self, path: &Path) -> io::Result<Stamp> {
+        fs::metadata(path).map(|meta| Stamp { size: meta.len(), modified: meta.modified().ok() })
+    }
+
+    /// False if the folder of a file is gone too, for example because its drive is not connected.
+    fn has_folder(&self, path: &Path) -> bool {
+        let folder = path.parent().map(fs::metadata);
+        !matches!(folder, Some(Err(error)) if error.kind() == io::ErrorKind::NotFound)
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {

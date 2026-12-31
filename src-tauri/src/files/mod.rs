@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::{
-    AppHandle, State, WebviewWindow,
+    AppHandle, Manager, State, WebviewWindow,
     ipc::{InvokeBody, Request, Response},
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 pub use format::LineEnding;
-pub use store::{DocumentInfo, Documents, Restored, SavedDocument, Unsaved};
+pub use store::{DocumentInfo, Documents, Found, Restored, SavedDocument, Unsaved};
 
 use self::charset::Charset;
 use crate::error::AppError;
@@ -93,10 +93,41 @@ fn id_and_text<'a>(request: &'a Request<'_>) -> Result<(u32, &'a [u8]), AppError
     }
 }
 
+/// The header `write-again` says that a deleted file should come back.
 #[tauri::command(async)]
 pub fn save_document(request: Request<'_>, documents: State<'_, Documents>) -> Result<bool, AppError> {
     let (id, text) = id_and_text(&request)?;
-    documents.save(id, text)
+    documents.save(id, text, request.headers().contains_key("write-again"))
+}
+
+/// Which of these documents were changed or deleted by another program.
+#[tauri::command]
+pub async fn check_documents(ids: Vec<u32>, app: AppHandle) -> Vec<Found> {
+    let check = move || {
+        let documents = app.state::<Documents>();
+        ids.into_iter().filter_map(|id| documents.check(id)).collect()
+    };
+    // A share that is offline takes many seconds to say so. The few threads that run the commands must
+    // not wait for that, or nothing could be saved meanwhile.
+    tauri::async_runtime::spawn_blocking(check).await.unwrap_or_default()
+}
+
+/// The text of a newer version that `check_documents` found, as UTF-8.
+#[tauri::command(async)]
+pub fn read_newer(id: u32, version: u32, documents: State<'_, Documents>) -> Result<Response, AppError> {
+    documents.newer_text(id, version).map(|text| Response::new(text.into_bytes()))
+}
+
+/// The editor shows the newer version now.
+#[tauri::command(async)]
+pub fn accept_newer(id: u32, version: u32, documents: State<'_, Documents>) -> Result<(), AppError> {
+    documents.accept_newer(id, version)
+}
+
+/// Lets the next save replace the newer version.
+#[tauri::command(async)]
+pub fn keep_mine(id: u32, version: u32, documents: State<'_, Documents>) -> Result<DocumentInfo, AppError> {
+    documents.keep_mine(id, version)
 }
 
 /// Shows the system save dialog. Returns nothing if the user cancels.
@@ -132,38 +163,66 @@ pub enum Answer {
 }
 
 /// Asks what to do with unsaved changes. Every way out other than the first two buttons is Cancel.
+/// `is_missing` says that the file was deleted.
 #[tauri::command(async)]
 pub fn ask_to_save(
     id: u32,
+    is_missing: bool,
     app: AppHandle,
     window: WebviewWindow,
     documents: State<'_, Documents>,
 ) -> Result<Answer, AppError> {
-    let question = format!("Do you want to save the changes to \"{}\"?", documents.name(id)?);
+    let name = documents.name(id)?;
+    let (question, warning) = if is_missing {
+        let warning = "The file was deleted or moved. Its text will be lost if you don't save it.";
+        (format!("Do you want to save \"{name}\" again?"), warning)
+    } else {
+        let warning = "Your changes will be lost if you don't save them.";
+        (format!("Do you want to save the changes to \"{name}\"?"), warning)
+    };
+    let [save, discard, cancel] = ["Save", "Don't Save", "Cancel"].map(str::to_owned);
+    let buttons = MessageDialogButtons::YesNoCancelCustom(save, discard, cancel);
+    Ok(ask(&app, &window, question, warning, buttons))
+}
+
+/// Asks before a save brings back a file that was deleted.
+#[tauri::command(async)]
+pub fn ask_to_write_again(
+    id: u32,
+    app: AppHandle,
+    window: WebviewWindow,
+    documents: State<'_, Documents>,
+) -> Result<bool, AppError> {
+    let question = format!("Do you want to save \"{}\" again?", documents.name(id)?);
+    let warning = "The file was deleted or moved after you opened it.";
+    let buttons = MessageDialogButtons::OkCancelCustom("Save".to_owned(), "Cancel".to_owned());
+    Ok(matches!(ask(&app, &window, question, warning, buttons), Answer::Save))
+}
+
+fn ask(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    question: String,
+    warning: &str,
+    buttons: MessageDialogButtons,
+) -> Answer {
     #[cfg(feature = "harness")]
     if let Some(answer) = crate::harness::answer() {
-        return Ok(answer);
+        return answer;
     }
 
-    let warning = "Your changes will be lost if you don't save them.";
     // macOS shows the title as the bold first line. On Windows it is the title of the window.
     let (title, message) = if cfg!(target_os = "macos") {
         (question, warning.to_owned())
     } else {
         ("Quillrack".to_owned(), format!("{question}\n\n{warning}"))
     };
-    let [save, discard, cancel] = ["Save", "Don't Save", "Cancel"].map(str::to_owned);
-    let dialog = app.dialog().message(message).title(title).parent(&window);
-    let dialog = dialog.kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::YesNoCancelCustom(
-        save.clone(),
-        discard.clone(),
-        cancel,
-    ));
-    Ok(match dialog.blocking_show_with_result() {
-        MessageDialogResult::Custom(button) if button == save => Answer::Save,
-        MessageDialogResult::Custom(button) if button == discard => Answer::Discard,
+    let dialog = app.dialog().message(message).title(title).parent(window);
+    match dialog.kind(MessageDialogKind::Warning).buttons(buttons).blocking_show_with_result() {
+        MessageDialogResult::Custom(button) if button == "Save" => Answer::Save,
+        MessageDialogResult::Custom(button) if button == "Don't Save" => Answer::Discard,
         _ => Answer::Cancel,
-    })
+    }
 }
 
 /// Opens the originals of files whose save was cut off, for example by a power cut.

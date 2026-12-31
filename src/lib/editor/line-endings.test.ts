@@ -8,7 +8,6 @@ import {
   fileText,
   lineEnding,
   readEndings,
-  replaceText,
   sameContents,
   trackLineEndings,
   type LineEnding,
@@ -257,25 +256,5 @@ describe('unsaved text', () => {
     const editor = new Editor('one\rtwo\nthree\r\nfour\nfive\n');
     editor.replace('two', '');
     expect([...filePieces(contents(editor.state), 2)].join('')).toBe(editor.file);
-  });
-
-  it.each([
-    ['crlf', 'one\r\ntwo', 'lf', 'one\nchanged\n'],
-    ['crlf', 'one', 'crlf', 'no breaks'],
-    ['lf', 'one\ntwo\n', 'mixed', MIXED],
-    ['mixed', MIXED, 'cr', 'one\rtwo'],
-    ['mixed', MIXED, 'mixed', ''],
-  ] as const)('comes back over a %s file, and one undo returns to the file', (before, file, after, unsaved) => {
-    const editor = new Editor(file, before);
-    const saved = contents(editor.state);
-    editor.dispatch(replaceText(editor.state, unsaved, after));
-    expect(editor.file).toBe(unsaved);
-    editor.dispatch({ changes: { from: 0, insert: 'more' } });
-    editor.undo();
-    expect(editor.file).toBe(unsaved);
-    editor.undo();
-    expect(editor.file).toBe(file);
-    expect(sameContents(contents(editor.state), saved)).toBe(true);
-    expect(undoDepth(editor.state)).toBe(0);
   });
 });

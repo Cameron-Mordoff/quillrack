@@ -3,21 +3,15 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { check, sleep } from './e2e-helpers.mjs';
 import { launch, prepare, remove, root } from './harness.mjs';
 
 const crashes = Number(process.argv[2] ?? 4);
 /** The app promises two seconds. The rest is for writing, and for a busy CI machine. */
 const LONGEST_LOSS = 3000;
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fixtures = join(root, 'test-fixtures');
 const files = Object.fromEntries(readdirSync(fixtures).map((name) => [name, join(fixtures, name)]));
-
-function check(condition, what, details) {
-  if (condition) return;
-  console.error(`FAILED: ${what}`, details ?? '');
-  throw new Error(what);
-}
 
 const typedIn = ['crlf.txt', 'utf16le-bom.txt', 'mixed-endings.txt'];
 check(typedIn.every((name) => name in files), 'the fixtures for typing exist');
@@ -174,7 +168,7 @@ async function filesThatChanged() {
     const { tabs } = await crash(dir, { kind: 'restored' });
     const notice = tabs.map((tab) => tab.notice).join(' ');
     check(tabs.length === 2 && tabs.every(({ edited, text }) => edited && /changed$/.test(text)), 'both texts are back', tabs);
-    check(notice.includes('"crlf.txt" changed on disk'), 'the app names the file that changed', notice);
+    check(notice.includes('"crlf.txt" was changed by another program'), 'the app names the file that changed', notice);
     check(notice.includes('"lf.txt" itself could not be read'), 'the app names the file that is gone', notice);
     check(readFileSync(join(dir, 'crlf.txt'), 'utf8') === 'newer', 'the newer file is left alone');
     check(!existsSync(join(dir, 'lf.txt')), 'the deleted file does not come back by itself');

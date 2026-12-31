@@ -1,7 +1,7 @@
 # 0009: Unsaved text is kept in recovery files
 
 Date: 2026-12-29
-Status: proposed
+Status: accepted
 
 ## Decision
 
@@ -41,8 +41,8 @@ A list or a text that is damaged, or that comes from a newer version, is moved t
 | What happened to the file meanwhile | What you see |
 |---|---|
 | Nothing | The tab with your text. One undo returns to the text on disk |
-| It changed | The same, and a message. Saving refuses to overwrite the newer file |
-| It is gone, locked or not text any more | Your text, and a message. Save As still works |
+| It changed | The same, and the choice between both versions: see decision 0011 |
+| It is gone, locked or not text any more | Your text, and a message. If the file is gone, saving can bring it back |
 | It had no unsaved text | The file as it is now. If it cannot be read, an empty tab that says why: see decision 0010 |
 
 Encodings, line endings and conversions that were not saved come back too. Undo steps from before the crash do not.

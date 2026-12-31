@@ -16,7 +16,9 @@
             "allow-harness-scenario",
             "allow-harness-report",
             "allow-harness-close",
-            "allow-harness-place"
+            "allow-harness-place",
+            "allow-harness-write",
+            "allow-harness-append"
           ]
         }
       ]

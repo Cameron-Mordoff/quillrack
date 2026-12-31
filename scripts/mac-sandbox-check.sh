@@ -47,17 +47,22 @@ sign() {
     codesign --verify --strict "$copy"
 }
 
-# Usage: launch <scenario> <seconds> [lock]
+# What other programs may do while the app has the file open.
+lock() { chflags uchg "$file"; }
+swap() { printf '%s\n' "$text" >"$work/new" && chmod 750 "$work/new" && mv "$work/new" "$file"; }
+delete() { rm "$file"; }
+
+# Usage: launch <scenario> <seconds> [lock, swap or delete]
 # Starts the app, waits for its report, and quits it. Output goes to a file that this shell opened.
-# With `lock`, the file is locked as soon as the app has reopened it.
+# The last argument is run as soon as the app has reopened the file.
 launch() {
-  local scenario=$1 seconds=$2 lock=${3:-} pid
+  local scenario=$1 seconds=$2 meanwhile=${3:-} pid
   out="$work/output.txt"
   QUILLRACK_HARNESS_SCENARIO="$scenario" QUILLRACK_HARNESS_ONLY="$file" QUILLRACK_HARNESS_PICK="$pick" \
     QUILLRACK_HARNESS_FORBIDDEN="$root/package.json" "$copy/Contents/MacOS/quillrack-harness" >"$out" 2>&1 &
   pid=$!
   for _ in $(seq 1 $((seconds * 2))); do
-    if [ -n "$lock" ] && grep -q '^HARNESS reopened=' "$out"; then chflags uchg "$file"; lock=; fi
+    if [ -n "$meanwhile" ] && grep -q '^HARNESS reopened=' "$out"; then "$meanwhile"; meanwhile=; fi
     if grep -q '^HARNESS report=' "$out" || ! kill -0 "$pid" 2>/dev/null; then break; fi
     sleep 0.5
   done
@@ -169,7 +174,19 @@ check "permissions" "$(stat -f %Lp "$file")" 750
 contains "no backup was left behind" '^HARNESS backups=0$'
 rm -f "$work/link"
 
-echo "8. For information"
+echo "8. Another program changes the file while it is open"
+text+=$'\n# theirs'
+launch "$(append mine 5000)" 40 swap || true
+text+=$'\n# mine'
+contains "the app saved the file" '"message":"Saved"'
+check "the file has both changes" "$(cat "$file")" "$text"
+launch "$(append again 5000)" 40 delete || true
+text+=$'\n# again'
+contains "the app saved the deleted file" '"message":"Saved"'
+check "the file is back" "$(cat "$file" 2>&1)" "$text"
+chmod 750 "$file"
+
+echo "9. For information"
 buddy 'Set :CFBundleVersion 9.9.9' "$copy/Contents/Info.plist"
 sign main
 launch "$(append rebuilt)" 30 || true

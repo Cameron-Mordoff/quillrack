@@ -117,9 +117,34 @@ export const reopenClosedDocument = () => invoke<DocumentInfo | null>('reopen_cl
 /** The text as UTF-8. Works once after each open or reopen, because Rust hands it over. */
 export const readDocument = (id: number) => invoke<ArrayBuffer>('read_document', { id });
 
-/** The text must have the line breaks to write. Resolves to false if the file already had this content. */
-export const saveDocument = (id: number, text: Uint8Array) =>
-  invoke<boolean>('save_document', text, { headers: { 'document-id': String(id) } });
+/**
+ * The text must have the line breaks to write. Resolves to false if the file already had this content.
+ * `again` brings back a file that was deleted.
+ */
+export const saveDocument = (id: number, text: Uint8Array, again = false) =>
+  invoke<boolean>('save_document', text, {
+    headers: { 'document-id': String(id), ...(again && { 'write-again': '1' }) },
+  });
+
+/** What another program did to the file of a tab. Mirrors Found in src-tauri/src/files/store.rs. */
+export type OnDisk =
+  | { id: number; state: 'changed'; version: number; document: DocumentInfo }
+  /** Deleted or moved. Without its folder, maybe only the drive is not connected. */
+  | { id: number; state: 'missing'; hasFolder: boolean }
+  /** `problem` is an error for `errorMessage`. */
+  | { id: number; state: 'unreadable'; problem: unknown };
+
+/** Leaves out the files that are as they were. Can take long if one is on a network share. */
+export const checkDocuments = (ids: number[]) => invoke<OnDisk[]>('check_documents', { ids });
+
+/** The text of a changed file. Rust still expects the old one until `acceptNewer`. */
+export const readNewer = (id: number, version: number) => invoke<ArrayBuffer>('read_newer', { id, version });
+
+/** The editor shows the newer version, so saving is based on that from now on. */
+export const acceptNewer = (id: number, version: number) => invoke<void>('accept_newer', { id, version });
+
+/** Lets the next save replace the newer version, but not one that comes after it. */
+export const keepMine = (id: number, version: number) => invoke<DocumentInfo>('keep_mine', { id, version });
 
 /** Shows the system save dialog. Resolves to null if the user cancels. */
 export const saveDocumentAs = (id: number, text: Uint8Array) =>
@@ -138,8 +163,12 @@ export const convertDocument = (id: number, encoding: string, bom: boolean) =>
 
 export const closeDocument = (id: number) => invoke<void>('close_document', { id });
 
-/** Asks what to do with the unsaved changes in a document. */
-export const askToSave = (id: number) => invoke<'save' | 'discard' | 'cancel'>('ask_to_save', { id });
+/** Asks what to do with the unsaved changes in a document, or with the text of a file that is gone. */
+export const askToSave = (id: number, isMissing: boolean) =>
+  invoke<'save' | 'discard' | 'cancel'>('ask_to_save', { id, isMissing });
+
+/** Asks before a save brings back a file that was deleted. */
+export const askToWriteAgain = (id: number) => invoke<boolean>('ask_to_write_again', { id });
 
 /** Whether quitting now could lose something that is not written down yet. */
 export const setUnsaved = (unsaved: boolean) => invoke<void>('set_unsaved', { unsaved });
@@ -158,6 +187,11 @@ export const quitting = () => invoke<void>('quitting');
 /** Shows the native menu. `ran` gets the ID of each command that is picked in it. */
 export const setMenu = (menu: MenuEntry[], ran: (id: string) => void) =>
   invoke<void>('set_menu', { menu, ran: new Channel(ran) });
+
+/** What kind of AppError it is. See src-tauri/src/error.rs. */
+export function errorCode(error: unknown): string | undefined {
+  return typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : undefined;
+}
 
 /** Every command fails with an AppError: a code, and a message written for the user. */
 export function errorMessage(error: unknown): string {

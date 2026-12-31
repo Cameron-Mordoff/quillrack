@@ -60,7 +60,12 @@ pub fn run() {
             files::read_document,
             files::save_document,
             files::save_document_as,
+            files::check_documents,
+            files::read_newer,
+            files::accept_newer,
+            files::keep_mine,
             files::ask_to_save,
+            files::ask_to_write_again,
             files::open_backups,
             files::reopen_document_as,
             files::convert_document,
@@ -82,6 +87,10 @@ pub fn run() {
             harness::harness_close,
             #[cfg(feature = "harness")]
             harness::harness_place,
+            #[cfg(feature = "harness")]
+            harness::harness_write,
+            #[cfg(feature = "harness")]
+            harness::harness_append,
         ])
         .build(tauri::generate_context!());
 

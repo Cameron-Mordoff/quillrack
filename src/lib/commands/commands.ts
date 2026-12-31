@@ -56,6 +56,8 @@ export function createCommands(workspace: Workspace, mac: boolean): Command[] {
 
     // For the bar above the text. They only make sense while it shows something, so no menu has them.
     { id: 'notice.retry', title: 'Try Again', run: () => workspace.retry() },
+    { id: 'notice.reload', title: 'Reload', run: () => void workspace.reloadChanged() },
+    { id: 'notice.keepMine', title: 'Keep Mine', run: () => void workspace.keepMine() },
     { id: 'notice.dismiss', title: 'Dismiss', run: () => workspace.dismiss() },
 
     { id: 'help.licenses', title: 'Third-Party Licenses', run: () => void workspace.showLicenses() },

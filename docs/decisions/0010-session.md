@@ -35,7 +35,7 @@ Measured on the Windows PC (i7-12700K, NVMe), median of 5 starts:
 | | Without unsaved text | With unsaved text |
 |---|---|---|
 | Nothing | The tab as it was | The same. One undo leads back to the file |
-| It changed | The new contents | The unsaved text and a message. Saving refuses to overwrite the newer file |
+| It changed | The new contents | The unsaved text, and the choice between both versions: see decision 0011 |
 | It is gone, locked or offline | An empty tab that says why, with a "Try Again" button | The unsaved text and the same button |
 
 Trying again never replaces text that is in the tab. It only finds out what the file holds now.

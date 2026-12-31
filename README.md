@@ -28,14 +28,15 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 ![Quillrack with four open files, showing a Conditional Access policy in JSON](docs/images/screenshot.png)
 
 > [!IMPORTANT]
-> Quillrack is in early development. Pre-releases are for testing: a crash still loses unsaved text.
+> Quillrack is in early development. Pre-releases are for testing. In version 0.1.0, a crash still loses unsaved text.
 
 ## Features
 
 ### Working today
 
 - **Exact saves.** Opening and saving a file you didn't change leaves every byte as it was, including the BOM, line endings and final newline.
-- **Nothing is overwritten by surprise.** If the file changed on disk after you opened it, Quillrack refuses to save over it. If a save fails, the original stays as it was.
+- **Nothing is overwritten by surprise.** If another program changes an open file, the tab shows the new version, and undo brings the old text back. With unsaved changes, you choose which version to keep, and until then Quillrack refuses to save. If a save fails, the original stays as it was.
+- **Deleted files keep their text.** The tab stays, and saving can bring the file back.
 - **Saves that respect the file.** Permissions, ACLs, hard links, symlinks, extended attributes and alternate data streams all survive. The exception is hard links on some network shares, because the server does not report them.
 - **UTF-8, UTF-16 and older encodings.** Files in encodings such as Windows-1252 are detected and saved back the same way. You can reopen a file with another encoding, or convert it.
 - **Line endings stay as they are.** LF, CRLF and CR all work, and in a file that mixes them every line keeps its own. Converting them is your choice, and you can undo it.
@@ -51,7 +52,7 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 
 | Area | What's coming |
 |---|---|
-| **Files** | Recent files, a notice when another program changes an open file |
+| **Files** | Recent files, drag and drop, opening files from the command line |
 | **Editing** | Multiple cursors, column selection, split view, macros, line operations |
 | **Search** | Regex find and replace, find in folder with a preview |
 | **Languages** | Automatic detection, including PowerShell, YAML, Bicep, Terraform and KQL |

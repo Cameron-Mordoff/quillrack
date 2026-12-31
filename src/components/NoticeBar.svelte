@@ -16,7 +16,7 @@
     ></button>
   </div>
 {:else if tab.loading}
-  <div class="notice loading" role="status">Opening "{tab.file.name}"…</div>
+  <div class="notice loading" role="status">Loading "{tab.file.name}"…</div>
 {/if}
 
 <style>
