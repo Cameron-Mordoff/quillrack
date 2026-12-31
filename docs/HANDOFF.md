@@ -1,6 +1,6 @@
 # Quillrack: project handoff
 
-Status: Phase 1 finished December 29, 2026, with pre-release 0.1.0. Phase 2 is in progress. Prepared December 27, 2026.
+Status: Phase 1 finished December 29, 2026, with pre-release 0.1.0. Phase 2 is built and in its trial week, and Phase 3 is in progress (`docs/decisions/0017-phase-3-order.md`). Prepared December 27, 2026.
 Place this file at `docs/HANDOFF.md`. `CLAUDE.md` goes in the repo root.
 
 ## 1. What this is
@@ -40,14 +40,12 @@ Quillrack is a text editor for Windows and macOS. It sits between Notepad and VS
 
 **Editing**
 - Multiple cursors, column selection, folding, bracket matching, auto-indent
-- Split view, including two views of one file
 - Bookmarks, go to line, show whitespace, word wrap, zoom
 - Line operations: sort, deduplicate, trim, join, move, duplicate, change case
-- Macros: record, replay, save, run N times or to end of file
 
 **Search**
 - Find and replace with regex, live match count and capture groups
-- Find in folder with include/exclude globs, streaming results, and preview before replace
+- Find in folder with include/exclude globs and streaming results
 
 **Languages**
 - Automatic detection (section 6), always visible in the status bar and one click to override
@@ -76,6 +74,9 @@ All run locally on the selection, or on the whole file if nothing is selected. E
 
 ### Later, if still wanted
 
+- Split view, including two views of one file
+- Macros: record, replay, save, run N times or to end of file
+- Replace in a folder, with a preview
 - Save with administrator rights (for example, the hosts file). Direct-download builds only: the Mac App Store forbids requesting root
 - Open files over SFTP
 - Read-only hex view
@@ -269,7 +270,7 @@ Never delay a Quillrack feature to make it more general.
 
 ## 12. Roadmap
 
-Each phase ends with something usable. Do not start the next until its exit test passes.
+Each phase ends with something usable. Do not start the next until its exit test passes. Phase 3 is an exception, with rules that keep it apart from the trial of Phase 2 (`docs/decisions/0017-phase-3-order.md`).
 
 **Phase 0: Prove the stack.**
 Bare Tauri window with CodeMirror. Open and save one file. Measure start time and 10, 50 and 100 MB files on Windows and macOS. CI builds on both. On the Mac, sign locally with the sandbox entitlement (try an ad-hoc signature first), then prove that the app can open a file, save it safely, restart and reopen it.
@@ -284,10 +285,11 @@ Session restore and crash recovery, change detection, language detection, find a
 *Exit:* Cameron uses it instead of Notepad++ for a week without losing anything.
 
 **Phase 3: Power editing.**
-Column mode, line operations, bookmarks, split view, macros, find in folder, custom grammars (Batch, Terraform, Bicep, KQL).
+Line operations, column mode, custom grammars (Batch, Terraform, Bicep, KQL), bookmarks, find in folder.
+*Exit:* Cameron does these jobs in Quillrack for a week, without going back to Notepad++ for one of them.
 
 **Phase 4: IT toolkit.**
-Built-in tools from section 3, compare, log mode, CSV view.
+Built-in tools from section 3, compare, log mode, CSV view. At the end, decide whether split view and macros are still missed.
 
 **Phase 5: Release.**
 Name check, developer accounts, pricing decision, in-app purchase, sandboxed store builds, saving in `AppData` in the MSIX package (trap 14), TestFlight, file associations, command line, printing, accessibility pass, icon, privacy policy, store listings.
