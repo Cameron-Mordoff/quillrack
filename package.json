@@ -17,7 +17,7 @@
     "mac:sandbox": "bash scripts/mac-sandbox-check.sh",
     "bench": "node scripts/bench.mjs",
     "bench:all": "node scripts/bench-all.mjs",
-    "e2e": "node scripts/e2e.mjs && node scripts/e2e-session.mjs && node scripts/e2e-disk.mjs && node scripts/e2e-search.mjs && node scripts/e2e-settings.mjs && node scripts/e2e-languages.mjs && node scripts/e2e-recovery.mjs",
+    "e2e": "node scripts/e2e.mjs && node scripts/e2e-session.mjs && node scripts/e2e-disk.mjs && node scripts/e2e-search.mjs && node scripts/e2e-settings.mjs && node scripts/e2e-languages.mjs && node scripts/e2e-editing.mjs && node scripts/e2e-recovery.mjs",
     "shortcuts": "node scripts/shortcuts.mjs",
     "icons": "node scripts/icons.mjs",
     "licenses": "node scripts/check-npm-licenses.mjs",

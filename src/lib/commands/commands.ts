@@ -1,6 +1,29 @@
-import { redo, selectAll, undo } from '@codemirror/commands';
-import type { Command, CommandRegistry, MenuEntry, NativeItem } from '../../shared/commands';
-import { editTextField } from '../../shared/text-field';
+import {
+  addCursorAbove,
+  addCursorBelow,
+  copyLineDown,
+  copyLineUp,
+  cursorMatchingBracket,
+  deleteLine,
+  indentLess,
+  indentMore,
+  insertBlankLine,
+  moveLineDown,
+  moveLineUp,
+  redo,
+  selectAll,
+  selectLine,
+  toggleBlockComment,
+  toggleComment,
+  undo,
+  undoSelection,
+} from '@codemirror/commands';
+import { unfoldAll, unfoldCode } from '@codemirror/language';
+import type { Command as EditorCommand } from '@codemirror/view';
+import type { Command, CommandRegistry, MenuEntry, NativeItem, Source } from '../../shared/commands';
+import { editTextField, isInTextField } from '../../shared/text-field';
+import { fold } from '../editor/folding';
+import { addNextOccurrence } from '../editor/occurrences';
 import { CONVERT_TO, REOPEN_WITH } from '../encodings';
 import { COMMON, LANGUAGES, PLAIN, type Language } from '../languages/list';
 import type { Search } from '../search/search.svelte';
@@ -15,6 +38,12 @@ interface App {
 
 /** Everything Quillrack can do, apart from moving the cursor and typing. */
 export function createCommands({ workspace, search, settings }: App, mac: boolean): Command[] {
+  /** For the text. A shortcut does nothing while someone types into a field, such as the one of the search. */
+  const inText = (action: () => unknown) => (source: Source) => {
+    if (source === 'menu' || !isInTextField()) action();
+  };
+  const edit = (command: EditorCommand) => inText(() => workspace.edit(command));
+
   return [
     { id: 'file.new', title: 'New', key: 'Mod-n', run: () => void workspace.create() },
     { id: 'file.open', title: 'Open…', key: 'Mod-o', run: () => void workspace.open() },
@@ -61,12 +90,77 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
       run: () => editTextField('selectAll') || workspace.edit(selectAll),
     },
 
+    { id: 'cursor.addAbove', title: 'Add Cursor Above', key: 'Mod-Alt-ArrowUp', run: edit(addCursorAbove) },
+    { id: 'cursor.addBelow', title: 'Add Cursor Below', key: 'Mod-Alt-ArrowDown', run: edit(addCursorBelow) },
+    { id: 'cursor.addNext', title: 'Add Next Occurrence', key: 'Mod-d', run: edit(addNextOccurrence) },
+    {
+      id: 'cursor.addAll',
+      title: 'Select All Occurrences',
+      key: 'Mod-Shift-l',
+      run: inText(() => workspace.selectAllOccurrences()),
+    },
+    { id: 'cursor.undo', title: 'Undo Cursor Movement', key: 'Mod-u', run: edit(undoSelection) },
+
+    { id: 'line.moveUp', title: 'Move Line Up', key: 'Alt-ArrowUp', run: edit(moveLineUp) },
+    { id: 'line.moveDown', title: 'Move Line Down', key: 'Alt-ArrowDown', run: edit(moveLineDown) },
+    { id: 'line.copyUp', title: 'Copy Line Up', key: 'Shift-Alt-ArrowUp', run: edit(copyLineUp) },
+    { id: 'line.copyDown', title: 'Copy Line Down', key: 'Shift-Alt-ArrowDown', run: edit(copyLineDown) },
+    { id: 'line.insert', title: 'Insert Line Below', key: 'Mod-Enter', run: edit(insertBlankLine) },
+    { id: 'line.delete', title: 'Delete Line', key: 'Mod-Shift-k', run: edit(deleteLine) },
+    { id: 'line.select', title: 'Select Line', key: 'Mod-l', run: edit(selectLine) },
+    { id: 'line.indent', title: 'Indent Line', key: 'Mod-]', run: edit(indentMore) },
+    { id: 'line.outdent', title: 'Outdent Line', key: 'Mod-[', run: edit(indentLess) },
+    {
+      id: 'line.comment',
+      title: 'Toggle Comment',
+      key: 'Mod-/',
+      run: inText(() => workspace.toggleComment(toggleComment)),
+    },
+    {
+      id: 'line.blockComment',
+      title: 'Toggle Block Comment',
+      key: 'Shift-Alt-a',
+      mac: 'Mod-Alt-a',
+      run: inText(() => workspace.toggleComment(toggleBlockComment)),
+    },
+
+    {
+      id: 'view.wordWrap',
+      title: 'Word Wrap',
+      key: 'Alt-z',
+      // Option+Z types a letter there.
+      mac: 'Mod-Alt-z',
+      isOn: () => settings.values.wordWrap,
+      run: () => void workspace.toggle('wordWrap'),
+    },
+    {
+      id: 'view.whitespace',
+      title: 'Show Whitespace',
+      isOn: () => settings.values.showWhitespace,
+      run: () => void workspace.toggle('showWhitespace'),
+    },
+    // The plus is on the same key as the equals sign on many keyboards, but not on the number pad.
+    { id: 'view.zoomIn', title: 'Zoom In', key: 'Mod-=', alsoKey: 'Mod-+', run: () => workspace.changeZoom(1) },
+    { id: 'view.zoomOut', title: 'Zoom Out', key: 'Mod--', run: () => workspace.changeZoom(-1) },
+    { id: 'view.resetZoom', title: 'Reset Zoom', key: 'Mod-0', run: () => workspace.changeZoom(0) },
+
+    { id: 'fold.fold', title: 'Fold', key: 'Mod-Shift-[', mac: 'Mod-Alt-[', run: edit(fold) },
+    { id: 'fold.unfold', title: 'Unfold', key: 'Mod-Shift-]', mac: 'Mod-Alt-]', run: edit(unfoldCode) },
+    { id: 'fold.foldAll', title: 'Fold All', run: inText(() => workspace.foldAll()) },
+    { id: 'fold.unfoldAll', title: 'Unfold All', run: edit(unfoldAll) },
+
     { id: 'search.find', title: 'Find…', key: 'Mod-f', run: () => search.open('find') },
     // Cmd+H hides the app on a Mac.
     { id: 'search.replace', title: 'Replace…', key: 'Mod-h', mac: 'Mod-Alt-f', run: () => search.open('replace') },
     { id: 'search.next', title: 'Find Next', key: 'F3', mac: 'Mod-g', run: () => search.go(1) },
     { id: 'search.previous', title: 'Find Previous', key: 'Shift-F3', mac: 'Mod-Shift-g', run: () => search.go(-1) },
     { id: 'search.goToLine', title: 'Go to Line…', key: 'Ctrl-g', run: () => search.openGoToLine() },
+    {
+      id: 'search.goToBracket',
+      title: 'Go to Matching Bracket',
+      key: 'Mod-Shift-\\',
+      run: edit(cursorMatchingBracket),
+    },
     // For the search bar. They only make sense while it is open, so no menu has them.
     {
       id: 'searchBar.matchCase',
@@ -120,6 +214,14 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
       run: () => void workspace.convertLineEndings(ending),
     })),
 
+    { id: 'indentation.automatic', title: 'Indentation: Automatic', label: 'Automatic', run: () => workspace.chooseIndent() },
+    ...INDENTS.map((unit) => ({
+      id: unit === '\t' ? 'indentation.tabs' : `indentation.spaces-${unit.length}`,
+      title: `Indentation: ${indentName(unit)}`,
+      label: indentName(unit),
+      run: () => workspace.chooseIndent(unit),
+    })),
+
     // For the bar above the text. They only make sense while it shows something, so no menu has them.
     { id: 'notice.retry', title: 'Try Again', run: () => workspace.retry() },
     { id: 'notice.reload', title: 'Reload', run: () => void workspace.reloadChanged() },
@@ -137,6 +239,12 @@ export function createCommands({ workspace, search, settings }: App, mac: boolea
     })),
   ];
 }
+
+/** What one step of indentation can be, apart from what is found in a file. */
+const INDENTS = ['\t', '  ', '    ', '        '];
+
+export const indentName = (unit: string) =>
+  unit === '\t' ? 'Tabs' : unit.length === 1 ? '1 space' : `${unit.length} spaces`;
 
 const languageCommand = ({ id }: Language) => `language.${id}`;
 
@@ -176,6 +284,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     command('search.previous'),
     separator,
     command('search.goToLine'),
+    command('search.goToBracket'),
   ];
   const edit = submenu('&Edit', [
     command('edit.undo'),
@@ -187,6 +296,24 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     native('paste'),
     separator,
     command('edit.selectAll'),
+    separator,
+    group('Cursors', 'cursor'),
+    submenu('Lines', [
+      command('line.moveUp'),
+      command('line.moveDown'),
+      command('line.copyUp'),
+      command('line.copyDown'),
+      separator,
+      command('line.insert'),
+      command('line.delete'),
+      command('line.select'),
+      separator,
+      command('line.indent'),
+      command('line.outdent'),
+      separator,
+      command('line.comment'),
+      command('line.blockComment'),
+    ]),
     ...(mac ? [separator, submenu('Find', find)] : []),
   ]);
   const byLetter = Map.groupBy(LANGUAGE_CHOICES.more, (id) => (commands.get(id).label ?? '').charAt(0).toUpperCase());
@@ -199,12 +326,24 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
   ]);
   const format = submenu('F&ormat', [
     language,
+    group('Indentation', 'indentation'),
     separator,
     group('Reopen with Encoding', 'encoding.reopen'),
     group('Convert to Encoding', 'encoding.convert'),
     separator,
     group('Convert Line Endings', 'lineEnding'),
   ]);
+  const text = [
+    command('view.wordWrap'),
+    command('view.whitespace'),
+    separator,
+    command('view.zoomIn'),
+    command('view.zoomOut'),
+    command('view.resetZoom'),
+    separator,
+    group('Folding', 'fold'),
+    separator,
+  ];
   const tabs = [
     command('tab.next'),
     command('tab.previous'),
@@ -216,7 +355,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
   const licenses = command('help.licenses');
   if (!mac) {
     const help = submenu('&Help', [licenses, separator, native('about')]);
-    return [file, edit, submenu('&Search', find), format, submenu('&View', tabs), help];
+    return [file, edit, submenu('&Search', find), format, submenu('&View', [...text, ...tabs]), help];
   }
 
   const app = submenu('Quillrack', [
@@ -232,7 +371,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     separator,
     command('app.quit'),
   ]);
-  const view = submenu('View', [native('fullscreen')]);
+  const view = submenu('View', [...text, native('fullscreen')]);
   const items = [native('minimize'), native('zoom'), separator, ...tabs, separator, native('bringAllToFront')];
   return [
     app,

@@ -43,10 +43,10 @@ Measured on the Windows PC (i7-12700K), release build, one run, typing at the en
 | PowerShell, shell, INI, TOML, Dockerfile, Nginx, C#, diff | 2 to 4 ms | 1 to 4 ms |
 | JSON, XML, YAML, SQL, CSS, JavaScript, TypeScript, Python | 22 to 23 ms | 2 to 3 ms |
 | HTML | 27 ms | 3 ms |
-| Markdown | 25 ms | 14 ms |
+| Markdown | 30 to 35 ms | 23 to 28 ms |
 | YAML with a comment before every item | 24 ms | 24 ms |
 
-The goal is 16 ms. No language has a lower limit, because it would not help: CodeMirror stops after 20 ms per key and goes on when the user pauses. Only the last row stays slow. The YAML parser cannot use its earlier work if a comment comes before every item. That costs as much at 150 KB as at 2 MB, and taking the colors away from such small files would be worse.
+The goal is 16 ms. No language has a lower limit, because it would not help: CodeMirror stops after 20 ms per key and goes on when the user pauses. Only the last two rows stay slow. (On December 30 we measured Markdown again, also in the version from before, and corrected its row. The first run said 25 and 14 ms.) The YAML parser cannot use its earlier work if a comment comes before every item. That costs as much at 150 KB as at 2 MB, and taking the colors away from such small files would be worse.
 
 ## Scrolling
 
@@ -59,7 +59,7 @@ CodeMirror colors the first 3,000 characters, and what comes into view later onl
 
 ## Not chosen
 
-- **Everything else that CodeMirror's languages bring**, such as closing tags in HTML and going on with a list in Markdown. They would change what typing does, depending on a guess. Step 8 decides about closing brackets.
+- **Everything else that CodeMirror's languages bring**, such as closing tags in HTML and going on with a list in Markdown. They would change what typing does, depending on a guess. Closing brackets do not appear by themselves either: see `0015-editing.md`.
 - **Guessing while someone types.** The colors would jump, and handoff section 6 says no.
 
 ## Not covered

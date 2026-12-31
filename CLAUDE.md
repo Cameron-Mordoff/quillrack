@@ -29,7 +29,7 @@ Keep this list correct as scripts are added.
 - `npm run notices` - writes the licenses of everything that ships; run it after any dependency or toolchain change, or CI fails
 - `npm run icons` - app icon files from the SVGs in `src-tauri/icons`
 - `npm run build:harness` - release build with the test harness, needed by the next three
-- `npm run e2e` - open, edit and save every fixture in the real app, and test tabs, closing, session restore, changes by other programs, searching, settings, languages and crash recovery
+- `npm run e2e` - open, edit and save every fixture in the real app, and test tabs, closing, session restore, changes by other programs, searching, settings, languages, editing and crash recovery
 - `npm run bench:all` - all benchmarks; `npm run bench` runs one
 - `npm run shortcuts` - guided test of shortcuts and the menu; you press the keys and click
 - `npm run build:sandbox`, then `npm run mac:sandbox` - macOS sandbox check, on a Mac only
@@ -65,4 +65,5 @@ Keep this list correct as scripts are added.
 - Rust commands return `Result<T, AppError>` with a message a user can act on. No `unwrap()` outside tests.
 - Code in `shared/` folders must not import anything specific to Quillrack. Do not generalize beyond what Quillrack needs today.
 - Record repeatable setup, signing and release steps in `docs/playbook.md`.
+- Record what would help with other apps in `docs/lessons.md`, in the same change that taught it. Quillrack is the first of several apps.
 - Heavy dialogs and language packs load on demand, to protect startup time.

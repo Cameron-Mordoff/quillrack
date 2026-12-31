@@ -10,6 +10,7 @@ export interface Values {
   tabWidth: number;
   insertSpaces: boolean;
   wordWrap: boolean;
+  showWhitespace: boolean;
   /** See `encodingNamed`. */
   newFileEncoding: string;
   newFileLineEnding: 'system' | 'lf' | 'crlf';
@@ -72,6 +73,7 @@ const SETTINGS: { [Key in Exclude<keyof Values, 'shortcuts'>]: Setting<Values[Ke
   tabWidth: wholeNumber(4, ...TAB_WIDTHS),
   insertSpaces: flag(true),
   wordWrap: flag(false),
+  showWhitespace: flag(false),
   newFileEncoding: oneOf(
     'UTF-8',
     CONVERT_TO.map(encodingName),

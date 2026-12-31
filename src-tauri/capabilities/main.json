@@ -6,6 +6,7 @@
   "permissions": [
     "allow-start",
     "allow-set-menu",
+    "allow-check-menu-item",
     "allow-new-document",
     "allow-open-licenses",
     "allow-open-documents",

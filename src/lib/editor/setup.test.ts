@@ -1,9 +1,18 @@
 import { history, undo } from '@codemirror/commands';
-import { language, StreamLanguage, type Language } from '@codemirror/language';
+import { indentUnit, language, StreamLanguage, type Language } from '@codemirror/language';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { changeColors, createState, editorExtensions, fontNames, preferences, type Preferences } from './setup';
+import {
+  changeColors,
+  changeIndent,
+  changePreferences,
+  createState,
+  editorExtensions,
+  fontNames,
+  preferences,
+  type Preferences,
+} from './setup';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -24,8 +33,16 @@ describe('editorExtensions', () => {
   });
 });
 
+const usual: Preferences = {
+  fontFamily: '',
+  fontSize: 13,
+  tabWidth: 4,
+  insertSpaces: true,
+  wordWrap: false,
+  showWhitespace: false,
+};
+
 describe('the Tab key', () => {
-  const usual: Preferences = { fontFamily: '', fontSize: 13, tabWidth: 4, insertSpaces: true, wordWrap: false };
   /** `|` marks the cursors, or both ends of a selection between `[` and `]`. */
   const press = (marked: string, changed: Partial<Preferences> = {}, { shift = false, readOnly = false } = {}) => {
     const doc = marked.replace(/[|[\]]/g, '');
@@ -66,6 +83,23 @@ describe('the Tab key', () => {
     expect(press('a|', { insertSpaces: false }, { readOnly: true })).toBe('not handled');
     expect(press('[a]', {}, { readOnly: true })).toBe('not handled');
   });
+});
+
+it('indents as the text does, or else as the settings say', () => {
+  vi.stubGlobal('document', { querySelector: () => null });
+  let state = createState({ preferences: preferences(usual) });
+  const change = (unit?: string) => {
+    const effects = changeIndent(state, unit);
+    if (effects) state = state.update({ effects }).state;
+    return [effects !== undefined, state.facet(indentUnit)];
+  };
+  expect(change()).toEqual([false, '    ']);
+  expect([change('  '), change('  '), change('\t')]).toEqual([[true, '  '], [false, '  '], [true, '\t']]);
+  // The same as in the settings now, but not after they change.
+  expect(change('    ')).toEqual([true, '    ']);
+  state = state.update({ effects: changePreferences(preferences({ ...usual, tabWidth: 8 })) }).state;
+  expect(state.facet(indentUnit)).toBe('    ');
+  expect(change()).toEqual([true, '        ']);
 });
 
 it('reads a list of fonts, with or without quotation marks', () => {

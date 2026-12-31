@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow, menu::MenuItemKind};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
@@ -210,6 +210,20 @@ pub fn harness_place(
         Ok((position.x, position.y, size.width, size.height, window.is_maximized()?))
     };
     place().map_err(|error: tauri::Error| error.to_string())
+}
+
+/// The commands that have a check mark in the menu.
+#[tauri::command]
+pub fn harness_checked(app: AppHandle) -> Vec<String> {
+    fn checked(items: Vec<MenuItemKind<tauri::Wry>>) -> Vec<String> {
+        let of = |item| match item {
+            MenuItemKind::Check(item) if item.is_checked().unwrap_or(false) => vec![item.id().0.clone()],
+            MenuItemKind::Submenu(submenu) => checked(submenu.items().unwrap_or_default()),
+            _ => vec![],
+        };
+        items.into_iter().flat_map(of).collect()
+    }
+    checked(app.menu().and_then(|menu| menu.items().ok()).unwrap_or_default())
 }
 
 /// Adds a line to a file in the test folder, as a program does that writes a log.

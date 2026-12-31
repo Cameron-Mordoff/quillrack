@@ -42,7 +42,7 @@ Every mistake is reported with its line, and the file is never overwritten while
 
 ## Defaults worth a look
 
-- **The Tab key inserts four spaces.** YAML does not allow tabs, and PowerShell style guides ask for four spaces. Until now, Tab moved the focus out of the text. Escape and then Tab still does that.
+- **The Tab key inserts four spaces.** YAML does not allow tabs, and PowerShell style guides ask for four spaces. Until now, Tab moved the focus out of the text. Escape and then Tab still does that. Since `0015-editing.md`, a file that is indented already keeps its own style.
 - **A new settings file has all the settings in it**, so it explains itself. If a default changes in a later version, people with a file keep the old value.
 
 ## Not chosen

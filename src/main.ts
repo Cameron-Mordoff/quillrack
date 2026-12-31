@@ -2,7 +2,7 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import './app.css';
 import { createCommands, createMenu } from './lib/commands/commands';
-import { errorMessage, setMenu, setTheme, start } from './lib/ipc';
+import { checkMenuItem, errorMessage, setMenu, setTheme, start } from './lib/ipc';
 import { Search } from './lib/search/search.svelte';
 import { Settings } from './lib/settings/settings.svelte';
 import type { Values } from './lib/settings/values';
@@ -19,10 +19,21 @@ const workspace = new Workspace(await start(settings.newFile), settings);
 const search = new Search();
 const commands = new CommandRegistry(createCommands({ workspace, search, settings }, isMac));
 
+/** Runs what was picked in the menu. */
+function pick(id: string): void {
+  commands.run(id, 'menu');
+  // The system has changed the check mark already, whether or not that worked.
+  if (commands.get(id).isOn) void settings.check().then(showChecks);
+}
+
 const showMenu = () =>
-  setMenu(createMenu(commands, isMac), (id) => commands.run(id, 'menu')).catch((error: unknown) => {
+  setMenu(createMenu(commands, isMac), pick).catch((error: unknown) => {
     workspace.message = `The menu could not be shown: ${errorMessage(error)}`;
   });
+
+function showChecks(): void {
+  for (const { id, isOn } of commands.all()) if (isOn) void checkMenuItem(id, isOn());
+}
 
 function showTheme({ theme }: Values): void {
   document.documentElement.style.colorScheme = theme === 'system' ? '' : theme;
@@ -40,6 +51,7 @@ settings.connect(commands, (now, before) => {
     void setTheme(now.theme);
   }
   if (JSON.stringify(now.shortcuts) !== JSON.stringify(before.shortcuts)) void showMenu();
+  else if (now !== before) showChecks();
   useSettings();
 });
 showTheme(settings.values);

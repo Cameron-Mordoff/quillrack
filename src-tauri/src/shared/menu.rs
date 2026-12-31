@@ -8,8 +8,8 @@ use tauri::{
     AppHandle, Manager,
     ipc::Channel,
     menu::{
-        AboutMetadata, HELP_SUBMENU_ID, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu,
-        WINDOW_SUBMENU_ID,
+        AboutMetadata, CheckMenuItem, HELP_SUBMENU_ID, IsMenuItem, Menu, MenuItem, MenuItemKind,
+        PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
     },
 };
 
@@ -19,10 +19,23 @@ type Item = Box<dyn IsMenuItem<tauri::Wry>>;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MenuEntry {
-    Command { id: String, title: String, shortcut: Option<String> },
-    Native { item: NativeItem, title: Option<String> },
+    /// `checked` is only there for something that is on or off.
+    Command {
+        id: String,
+        title: String,
+        shortcut: Option<String>,
+        checked: Option<bool>,
+    },
+    Native {
+        item: NativeItem,
+        title: Option<String>,
+    },
     Separator,
-    Submenu { title: String, items: Vec<MenuEntry>, role: Option<Role> },
+    Submenu {
+        title: String,
+        items: Vec<MenuEntry>,
+        role: Option<Role>,
+    },
 }
 
 /// What the system does itself, with its own shortcut for it.
@@ -74,6 +87,30 @@ pub fn show(app: &AppHandle, entries: &[MenuEntry], ran: Channel<String>) -> tau
     Ok(())
 }
 
+/// Sets the check mark of a command. The system also changes it by itself when someone picks the item.
+pub fn check(app: &AppHandle, id: &str, checked: bool) -> tauri::Result<()> {
+    let Some(menu) = app.menu() else { return Ok(()) };
+    match find(menu.items()?, id)? {
+        Some(MenuItemKind::Check(item)) => item.set_checked(checked),
+        _ => Ok(()),
+    }
+}
+
+/// Also looks inside of submenus.
+fn find(items: Vec<MenuItemKind<tauri::Wry>>, id: &str) -> tauri::Result<Option<MenuItemKind<tauri::Wry>>> {
+    for item in items {
+        if item.id() == id {
+            return Ok(Some(item));
+        }
+        if let MenuItemKind::Submenu(submenu) = &item
+            && let Some(found) = find(submenu.items()?, id)?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
 fn build_all(app: &AppHandle, entries: &[MenuEntry]) -> tauri::Result<Vec<Item>> {
     entries.iter().map(|entry| build(app, entry)).collect()
 }
@@ -84,10 +121,15 @@ fn borrow(items: &[Item]) -> Vec<&dyn IsMenuItem<tauri::Wry>> {
 
 fn build(app: &AppHandle, entry: &MenuEntry) -> tauri::Result<Item> {
     Ok(match entry {
-        MenuEntry::Command { id, title, shortcut } => {
-            let item = |shortcut| MenuItem::with_id(app, id, title, true, shortcut);
+        MenuEntry::Command { id, title, shortcut, checked } => {
+            let item = |shortcut: Option<&str>| -> tauri::Result<Item> {
+                Ok(match *checked {
+                    Some(on) => Box::new(CheckMenuItem::with_id(app, id, title, true, on, shortcut)?),
+                    None => Box::new(MenuItem::with_id(app, id, title, true, shortcut)?),
+                })
+            };
             // The user can choose a key that native menus do not know. It still works in the page.
-            Box::new(item(shortcut.as_deref()).or_else(|_| item(None))?)
+            item(shortcut.as_deref()).or_else(|_| item(None))?
         }
         MenuEntry::Separator => Box::new(PredefinedMenuItem::separator(app)?),
         MenuEntry::Submenu { title, items, role } => {

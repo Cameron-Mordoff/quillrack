@@ -60,4 +60,4 @@ During an endless pattern, the longest pause while typing was 12 ms.
 ## Not covered
 
 - **A pattern without the `u` flag** finds nothing where it would cut an emoji in half.
-- **Several cursors:** only the main selection counts until multiple cursors arrive.
+- **Several cursors:** only the main selection counts.

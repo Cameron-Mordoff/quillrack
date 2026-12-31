@@ -145,10 +145,10 @@ Handle these in the design. They are expensive to add later.
 4. **Temp-file-and-rename saves have side effects.** They can break symlinks and drop permissions, ACLs, extended attributes or alternate data streams. Preserve these, or fall back to an in-place write with a backup. On Windows, always give `ReplaceFileW` a backup name: without one, a failure can remove the original. Apple's replacement API keeps permissions, ACLs and extended attributes (tested on macOS 26 and 27), but refuses a file whose ACL denies deletion. Replacing a file also breaks its hard links, and a temp file beside a restricted file briefly has the folder's permissions, not the file's. `docs/decisions/0006-saving.md` says how saving handles all of this. Test network shares and cloud-synced folders.
 5. **Files change while open.** Check the file again immediately before saving, not only every two seconds. See `docs/decisions/0011-changes-on-disk.md`.
 6. **Recovery data is sensitive.** Unsaved tabs may hold passwords or tokens. Store them in the per-user app data folder with user-only permissions, delete them when a tab is discarded, and offer a setting to turn recovery off. Document that they are not encrypted. `docs/decisions/0009-recovery.md` says how it works, and `0013-settings.md` what happens when it is turned off.
-7. **Large files.** Highlighting is the slow part, not the file size. The first limit comes from `docs/measurements/phase-0.md`; the others still need measuring:
+7. **Large files.** Highlighting is the slow part, not the file size. The first limit comes from `docs/measurements/phase-0.md`; the one for the read-only viewer still needs measuring:
    - Up to 2 MB: everything on
    - 2 to 20 MB: highlighting off by default, with one click to turn it on. Picking the language in the status bar does that: see `docs/decisions/0014-languages.md`
-   - 20 to 100 MB: wrapping and folding off by default too
+   - 20 to 100 MB: the same. Wrapping and folding single blocks stay fast, and only Fold All has a limit: see `docs/decisions/0015-editing.md`
    - Over 100 MB: read-only viewer that reads chunks through Rust
    - Very long lines can be slower than large files, so size alone is not a safe limit
 8. **Two regex engines.** The editor uses JavaScript regex. Rust's `regex` crate has no lookaround or backreferences. Choose an approach for folder search that supports both, and test that shared patterns match identically.
@@ -261,8 +261,8 @@ Not in version 1.0.
 Do not build a framework up front. With one app, we would be guessing what the next one needs.
 
 1. **During Quillrack:** put likely reusable code in `shared/`. It must not import anything specific to Quillrack. Candidates: settings, theming, command registry and palette, window state, `FileAccess`, logging, error display, About window, updater, build channels.
-2. **As we go:** record repeatable steps in `docs/playbook.md`, such as setup, signing, store submission and mistakes to avoid.
-3. **After 1.0:** copy the parts that proved useful into a private `app-template` repo with CI, a starter `CLAUDE.md` and the playbook.
+2. **As we go:** record repeatable steps in `docs/playbook.md`, such as setup, signing, store submission and mistakes to avoid. Record what another app should do differently, and which parts it could take over, in `docs/lessons.md`.
+3. **After 1.0:** copy the parts that proved useful into a private `app-template` repo with CI, a starter `CLAUDE.md`, the playbook and the lessons.
 4. **With app two:** start from the template. Publish shared packages only once two apps need the same code.
 
 Never delay a Quillrack feature to make it more general.
@@ -294,7 +294,7 @@ Name check, developer accounts, pricing decision, in-app purchase, sandboxed sto
 *Exit:* approved in both stores.
 
 **Phase 6: Extract the template.**
-Build `app-template` from `shared/` and the playbook.
+Build `app-template` from `shared/`, the playbook and the lessons.
 *Exit:* a new app builds, signs and passes CI from the template within a day.
 
 ### Signing for direct download
