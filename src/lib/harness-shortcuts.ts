@@ -1,9 +1,14 @@
 /** Checks that each shortcut runs its command exactly once, wherever the focus is. */
 import type { EditorView } from '@codemirror/view';
-import { isMac, type CommandRegistry, type Source } from '../shared/commands';
+import { isMac, keyParts, type CommandRegistry, type Source } from '../shared/commands';
 
-const KEY_CODES: Record<string, number> = { Tab: 9, PageUp: 33, PageDown: 34, F3: 114 };
+const KEY_CODES: Record<string, number> = { Tab: 9, PageUp: 33, PageDown: 34, F3: 114, ',': 188 };
 const OUTSIDE = 'select[aria-label="Encoding"]';
+/** The names on the keys. In a sentence, "press CTRL+, once" looks like Ctrl and the plus key. */
+const SPOKEN: Record<string, string> = {
+  ...(isMac ? { Mod: 'CMD', Ctrl: 'CONTROL', Alt: 'OPTION' } : { Mod: 'CTRL' }),
+  ',': 'COMMA',
+};
 
 interface Step {
   /** A shortcut in CodeMirror's notation, or a place in the menu. */
@@ -123,7 +128,10 @@ export async function testShortcuts(
     true,
   );
 
-  const label = (key: string) => key.replace('Mod', isMac ? 'Cmd' : 'Ctrl').replaceAll('-', '+').toUpperCase();
+  const label = (key: string) =>
+    keyParts(key)
+      .map((part) => SPOKEN[part] ?? part.toUpperCase())
+      .join('+');
   const show = (line: string) =>
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: `Shortcut test\n\n${line}\n` } });
   const waitFor = async (condition: () => boolean) => {

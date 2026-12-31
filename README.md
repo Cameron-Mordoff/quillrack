@@ -47,6 +47,7 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 - **Pinned tabs.** They stay on the left, and cannot be closed by accident.
 - **Unsaved text survives a crash.** Quillrack keeps a copy while you type, and brings it back after a crash, a forced quit or a power cut. At most the last two seconds of typing are lost. In very large files it can be more: about 4 seconds at 10 MB and 20 seconds at 50 MB.
 - **Find and replace.** With regex, capture groups, whole words, a live match count and an "only in the selection" option. One undo brings back everything that was replaced. A pattern that would run forever is stopped, and you can type meanwhile.
+- **Settings you can read.** Themes, font, tabs or spaces, word wrap, shortcuts and more, in a window or in one JSON file. A mistake in the file is reported with its line and never stops the app. See [all settings](docs/settings.md).
 - **Large files.** Tested with files up to 100 MB.
 
 ### Planned for 1.0
@@ -63,7 +64,7 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 
 No telemetry, no accounts and no cloud features. Your files stay on your computer.
 
-The copies of unsaved text are readable only for your user account, and are deleted when you save or discard the text. They are not encrypted.
+The copies of unsaved text are readable only for your user account, and are deleted when you save or discard the text. They are not encrypted. You can turn them off in the settings.
 
 ## Performance
 
@@ -140,6 +141,7 @@ The interface runs in the system's own web view through [Tauri](https://tauri.ap
 | Document | What's in it |
 |---|---|
 | [Project handoff](docs/HANDOFF.md) | Full specification, known traps and roadmap |
+| [Settings](docs/settings.md) | All settings, and how to change shortcuts |
 | [Playbook](docs/playbook.md) | Setup, builds, tests and mistakes to avoid |
 | [Decisions](docs/decisions) | Why the project is built the way it is |
 | [Measurements](docs/measurements) | Speed results and the macOS sandbox report |

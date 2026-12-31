@@ -6,6 +6,7 @@
  */
 import type { Extension } from '@codemirror/state';
 import { keymap, runScopeHandlers, ViewPlugin, type KeyBinding } from '@codemirror/view';
+import { createSubscriber } from 'svelte/reactivity';
 
 export const isMac = navigator.userAgent.includes('Mac');
 
@@ -49,9 +50,19 @@ export type NativeItem =
   | 'showAll'
   | 'zoom';
 
+/** The shortcut that a command has unless the user changed it. */
+export const defaultKey = ({ key, mac }: Command, isMac: boolean) => (isMac ? (mac ?? key) : key) || undefined;
+
 export class CommandRegistry {
   readonly #commands = new Map<string, Command>();
   readonly #mac: boolean;
+  #customKeys: ReadonlyMap<string, string> = new Map();
+  #keysChanged = () => {};
+  /** Whoever shows a shortcut hears when it changes. */
+  readonly #watchKeys = createSubscriber((update) => {
+    this.#keysChanged = update;
+    return () => (this.#keysChanged = () => {});
+  });
 
   constructor(commands: Command[], mac = isMac) {
     this.#mac = mac;
@@ -84,8 +95,19 @@ export class CommandRegistry {
     this.get(id).run(source);
   }
 
-  keyOf({ key, mac }: Command): string | undefined {
-    return this.#mac ? (mac ?? key) : key;
+  keyOf(command: Command): string | undefined {
+    this.#watchKeys();
+    const custom = this.#customKeys.get(command.id);
+    return custom === undefined ? defaultKey(command, this.#mac) : custom || undefined;
+  }
+
+  /**
+   * Replaces the shortcuts of these commands, by ID. An empty one takes it away. `shortcuts` and the menu
+   * have to be made again after this.
+   */
+  setKeys(keys: ReadonlyMap<string, string>): void {
+    this.#customKeys = keys;
+    this.#keysChanged();
   }
 
   /** The title and the shortcut, for a tooltip. */
@@ -103,10 +125,12 @@ export class CommandRegistry {
   }
 }
 
+/** What to hold down, and then the key itself, which can be a minus. */
+export const keyParts = (key: string) => key.split(/-(?!$)/);
+
 /** From CodeMirror's notation to the one for native menus: `Mod-Shift-s` becomes `CmdOrCtrl+Shift+S`. */
 export function accelerator(key: string): string {
-  return key
-    .split('-')
+  return keyParts(key)
     .map((part) => (part === 'Mod' ? 'CmdOrCtrl' : part.length === 1 ? part.toUpperCase() : part))
     .join('+');
 }
@@ -116,7 +140,7 @@ const MAC_SYMBOLS = { Ctrl: '\u2303', Alt: '\u2325', Shift: '\u21e7', Mod: '\u23
 
 /** How the system writes a shortcut. */
 export function keyText(key: string, mac: boolean): string {
-  const parts = key.split('-').map((part) => (part.length === 1 ? part.toUpperCase() : part));
+  const parts = keyParts(key).map((part) => (part.length === 1 ? part.toUpperCase() : part));
   if (!mac) return parts.map((part) => (part === 'Mod' ? 'Ctrl' : part)).join('+');
   const held = Object.entries(MAC_SYMBOLS).flatMap(([name, symbol]) => (parts.includes(name) ? symbol : []));
   return held.join('') + (parts.at(-1) ?? '');

@@ -353,8 +353,15 @@ impl Documents {
     }
 
     /// An empty document without a file.
-    pub fn create(&self, name: String) -> DocumentInfo {
-        self.lock().insert(OpenDocument::new(name, Charset::default()))
+    pub fn create(&self, name: String, charset: Charset, line_ending: LineEnding) -> DocumentInfo {
+        let line_ending = Some(line_ending);
+        self.lock().insert(OpenDocument { line_ending, ..OpenDocument::new(name, charset) })
+    }
+
+    /// The same with what is usual.
+    #[cfg(test)]
+    pub fn create_plain(&self, name: &str) -> DocumentInfo {
+        self.create(name.to_owned(), Charset::default(), LineEnding::NATIVE)
     }
 
     /// A text that comes with the app, to read only. Like `open`, this never opens it twice.
@@ -1159,7 +1166,7 @@ mod tests {
     #[test]
     fn only_loaded_files_are_checked() {
         let documents = documents();
-        assert!(documents.check(documents.create("Untitled".into()).id).is_none());
+        assert!(documents.check(documents.create_plain("Untitled").id).is_none());
         assert!(documents.check(documents.open_built_in("Licenses", "text").id).is_none());
         assert!(documents.check(99).is_none());
         let (_dir, path) = file_with(b"one\n");
@@ -1276,7 +1283,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("notes.md");
         let documents = documents();
-        let info = documents.create("Untitled".into());
+        let info = documents.create_plain("Untitled");
         assert_eq!((info.name.as_str(), info.encoding, info.is_new), ("Untitled", Some("UTF-8"), true));
         assert!(matches!(documents.save(info.id, b"one\n", false), Err(AppError::Unnamed)));
         assert_eq!(documents.save_as_suggestion(info.id).unwrap(), (None, "Untitled.txt".into()));
@@ -1292,6 +1299,23 @@ mod tests {
         assert!(!documents.save(info.id, b"one\n", false).unwrap());
         assert!(documents.save(info.id, b"two\n", false).unwrap());
         assert_eq!(fs::read(&path).unwrap(), b"\xEF\xBB\xBFtwo\n");
+    }
+
+    #[test]
+    fn a_new_file_is_written_as_the_settings_say() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new.txt");
+        let documents = documents();
+        let charset = Charset::named("UTF-16LE", true).unwrap();
+        let info = documents.create("Untitled".into(), charset, LineEnding::Lf);
+        assert_eq!(
+            (info.encoding, info.bom, info.line_ending),
+            (Some("UTF-16LE"), true, Some(LineEnding::Lf))
+        );
+        assert!(!info.converted);
+        let bytes = documents.encode(info.id, b"a\n").unwrap();
+        documents.save_as(info.id, &path, &bytes).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"\xFF\xFEa\0\n\0");
     }
 
     #[test]
@@ -1484,7 +1508,7 @@ mod tests {
 
         // It counts as open.
         assert_eq!(after.open(&path).unwrap().id, info.id);
-        let new = after.create("Untitled".into()).id;
+        let new = after.create_plain("Untitled").id;
         assert!(matches!(after.save_as(new, &path, b"new\n"), Err(AppError::OpenElsewhere { .. })));
 
         // Also after closing it, which needs no text.
@@ -1589,7 +1613,7 @@ mod tests {
         let (dir, path) = file_with(b"one\n");
         let documents = documents();
         let first = open_in_editor(&documents, &path);
-        let new = documents.create("Untitled".into()).id;
+        let new = documents.create_plain("Untitled").id;
         assert!(matches!(documents.save_as(new, &path, b"new\n"), Err(AppError::OpenElsewhere { .. })));
         assert_eq!(fs::read(&path).unwrap(), b"one\n");
 
@@ -1613,7 +1637,7 @@ mod tests {
             documents.open(path).unwrap().id
         });
         ids.into_iter().for_each(|id| documents.close(id));
-        documents.close(documents.create("Untitled".into()).id);
+        documents.close(documents.create_plain("Untitled").id);
         documents.open(&paths[1]).unwrap();
 
         let reopened = || documents.reopen_closed().map(|info| info.map(|info| info.name));

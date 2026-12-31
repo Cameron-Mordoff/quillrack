@@ -3,9 +3,9 @@
  * those are new. What happens then is up to workspace.svelte.ts.
  */
 import { checkDocuments, type OnDisk } from '../ipc';
+import { whileVisible } from './poll';
 import type { Tab } from './tab.svelte';
 
-const EVERY = 2000;
 /**
  * After a reload, a file is left alone for this many times as long as that took. Otherwise a large log
  * that keeps growing would keep the page busy all the time.
@@ -39,19 +39,7 @@ export class DiskWatch<T extends WatchedTab> {
   }
 
   /** Checks every two seconds, and when the user comes back to the window. Returns what ends it. */
-  start(): () => void {
-    const poll = () => {
-      if (!document.hidden) this.poll();
-    };
-    const timer = setInterval(poll, EVERY);
-    window.addEventListener('focus', poll);
-    document.addEventListener('visibilitychange', poll);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('focus', poll);
-      document.removeEventListener('visibilitychange', poll);
-    };
-  }
+  start = () => whileVisible(() => this.poll());
 
   /**
    * The visible tab has a request of its own, because the answer can take very long if one of the

@@ -6,7 +6,7 @@ mod store;
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Manager, State, WebviewWindow,
     ipc::{InvokeBody, Request, Response},
@@ -45,10 +45,28 @@ impl FromIterator<Result<DocumentInfo, AppError>> for Opened {
     }
 }
 
+/// How a new file is written. The page takes it from the settings.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewFile {
+    encoding: String,
+    bom: bool,
+    /// `None` for what is usual on this system.
+    line_ending: Option<LineEnding>,
+}
+
+impl NewFile {
+    /// Uses UTF-8 for an encoding that it does not know.
+    pub fn create(&self, name: String, documents: &Documents) -> DocumentInfo {
+        let charset = Charset::named(&self.encoding, self.bom).unwrap_or_default();
+        documents.create(name, charset, self.line_ending.unwrap_or(LineEnding::NATIVE))
+    }
+}
+
 /// An empty document. It gets a file when it is saved for the first time.
 #[tauri::command]
-pub fn new_document(name: String, documents: State<'_, Documents>) -> DocumentInfo {
-    documents.create(name)
+pub fn new_document(name: String, kind: NewFile, documents: State<'_, Documents>) -> DocumentInfo {
+    kind.create(name, &documents)
 }
 
 /// Written by scripts/notices.mjs.

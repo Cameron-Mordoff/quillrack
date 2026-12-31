@@ -160,6 +160,17 @@ describe('a search that takes too long', () => {
     expect(worker().kinds).toEqual(['text', 'task']);
   });
 
+  it('may also end by itself, and then its worker is kept', async () => {
+    const doc = Text.of(['a']);
+    const slow = find(doc);
+    worker().onmessage?.call(worker() as never, { data: { id: 1, isTooSlow: true } } as MessageEvent);
+    expect(await slow).toEqual({ state: 'stopped' });
+    const next = find(doc);
+    worker().answer();
+    expect(await next).toEqual({ state: 'done', value: 'a' });
+    expect(workers).toHaveLength(1);
+  });
+
   it('is stopped sooner once something else is asked', async () => {
     const doc = Text.of(['a']);
     const endless = find(doc, 'endless');

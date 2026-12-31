@@ -1,7 +1,7 @@
 // Finds and replaces text in the real app, and checks the exact bytes on disk after that.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { check, equal, inFolder, session } from './e2e-helpers.mjs';
+import { check, equal, inFolder, runTests, session } from './e2e-helpers.mjs';
 
 const open = { command: 'file.open' };
 const quick = (field, text) => ({ field, text });
@@ -204,7 +204,12 @@ async function selection() {
   });
 }
 
-/** A pattern that would take years. */
+/**
+ * A pattern that would take years, although the `b` matches. Apple's engine gives up after a moment and
+ * claims that nothing matches, which must not be shown.
+ */
+const ENDLESS = '^(a*)*\\1c$|b$';
+
 async function endless() {
   await inFolder({ 'a.txt': `${'a'.repeat(60)}b\nend\n` }, async (dir) => {
     const seen = await session(
@@ -213,9 +218,9 @@ async function endless() {
         open,
         { command: 'search.find' },
         { command: 'searchBar.regex' },
-        quick('find', '^(a+)+$'),
-        { typeFor: 3000 },
+        quick('find', ENDLESS),
         { until: { bar: 'Searching' } },
+        { typeFor: 3000 },
         { until: { bar: 'takes too long' } },
         { type: 'more' },
         { wait: 1000 },
@@ -223,7 +228,7 @@ async function endless() {
         // Something else can be searched at once, also while such a pattern is running.
         quick('find', 'end'),
         { until: { bar: '1 of 1' } },
-        quick('find', '^(a+)+$'),
+        quick('find', ENDLESS),
         { wait: 300 },
         quick('find', '^a'),
         { until: { bar: '1 of 1' } },
@@ -269,9 +274,4 @@ async function fieldsAndLines() {
 }
 
 const tests = { finding, replacing, selection, endless, fieldsAndLines };
-const only = process.argv.slice(2);
-for (const [name, test] of Object.entries(tests)) {
-  if (only.length && !only.includes(name)) continue;
-  await test();
-  console.log(`ok  ${name}`);
-}
+await runTests(tests, { chosen: process.argv.slice(2) });

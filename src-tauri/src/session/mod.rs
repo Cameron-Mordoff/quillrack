@@ -22,7 +22,7 @@ use tauri::{
 use self::folder::{Draft, Folder, Writer};
 use crate::{
     error::AppError,
-    files::{DocumentInfo, Documents, LineEnding, Restored, SavedDocument, Unsaved},
+    files::{DocumentInfo, Documents, LineEnding, NewFile, Restored, SavedDocument, Unsaved},
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -158,7 +158,7 @@ impl Session {
 
     /// Lists what was open when the app or the page stopped. The page has nothing open yet. No file is
     /// read here, so that many tabs start as fast as one.
-    pub fn start(&self, documents: &Documents) -> Start {
+    pub fn start(&self, documents: &Documents, new_file: &NewFile) -> Start {
         documents.close_all();
         let (mut tabs, mut failed) = (Vec::new(), Vec::new());
         let restored = self.with_files(|files| {
@@ -187,7 +187,7 @@ impl Session {
             (0, false)
         });
         if tabs.is_empty() {
-            let document = documents.create("Untitled".to_owned());
+            let document = new_file.create("Untitled".to_owned(), documents);
             let place = Place::default();
             tabs.push(StartTab { document, is_waiting: false, draft: None, pinned: false, place });
         }
@@ -309,9 +309,10 @@ impl Session {
     }
 }
 
+/// `new_file` is for the empty document that opens if there is nothing else.
 #[tauri::command(async)]
-pub fn start(documents: State<'_, Documents>, session: State<'_, Session>) -> Start {
-    session.start(&documents)
+pub fn start(new_file: NewFile, documents: State<'_, Documents>, session: State<'_, Session>) -> Start {
+    session.start(&documents, &new_file)
 }
 
 /// Reads a document that is waiting since the start. If this fails, it can be tried again.
@@ -372,7 +373,7 @@ mod tests {
         fn start(dir: &Path) -> (Self, Start) {
             let documents = Documents::new(file_access::platform(dir.join("backups")));
             let session = Session::new(dir.join("session"));
-            let start = session.start(&documents);
+            let start = session.start(&documents, &NewFile::default());
             (Self { documents, session }, start)
         }
 
@@ -406,7 +407,7 @@ mod tests {
         assert!(start.failed.is_empty() && start.can_recover);
         assert!(matches!(&start.tabs[..], [StartTab { is_waiting: false, document, .. }] if document.is_new));
         let file = app.documents.open(&path).unwrap().id;
-        let new = app.documents.create("Untitled 2".into()).id;
+        let new = app.documents.create_plain("Untitled 2").id;
         app.keep(new, "old");
         app.keep(new, "typed");
         // The first tab is empty and new, so it does not come back.
@@ -439,7 +440,7 @@ mod tests {
         fs::write(&path, "on disk").unwrap();
         let place = Place { anchor: 1, head: 4, top: 2 };
         let (app, _) = App::start(dir.path());
-        let ids = [app.documents.open(&path).unwrap().id, app.documents.create("new".into()).id];
+        let ids = [app.documents.open(&path).unwrap().id, app.documents.create_plain("new").id];
         app.keep(ids[1], "typed");
         let mut open = [tab(ids[0], false), tab(ids[1], true)];
         (open[0].pinned, open[0].place) = (true, place);
@@ -478,7 +479,7 @@ mod tests {
     fn text_is_deleted_when_the_tab_is_saved_or_closed() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _) = App::start(dir.path());
-        let [a, b] = ["a", "b"].map(|name| app.documents.create(name.into()).id);
+        let [a, b] = ["a", "b"].map(|name| app.documents.create_plain(name).id);
         app.keep(a, "a");
         app.keep(b, "b");
         app.list(&[(a, true), (b, true)], a);
@@ -494,7 +495,7 @@ mod tests {
     fn only_discarding_deletes_unsaved_text() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _) = App::start(dir.path());
-        let id = app.documents.create("a".into()).id;
+        let id = app.documents.create_plain("a").id;
         app.keep(id, "a");
         app.list(&[(id, true)], id);
         app.session.end();
@@ -517,7 +518,7 @@ mod tests {
     fn a_text_that_is_not_complete_does_not_replace_the_last_one() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _) = App::start(dir.path());
-        let id = app.documents.create("a".into()).id;
+        let id = app.documents.create_plain("a").id;
         // Nothing is listed, and nothing deleted, if the page thinks there is a text and there is none.
         assert!(app.session.save_list(&app.documents, &[tab(id, true)], id).is_err());
         app.keep(id, "complete");
@@ -538,7 +539,7 @@ mod tests {
         let path = dir.path().join("file.txt");
         fs::write(&path, "on disk").unwrap();
         let (app, _) = App::start(dir.path());
-        let ids = [app.documents.open(&path).unwrap().id, app.documents.create("b".into()).id];
+        let ids = [app.documents.open(&path).unwrap().id, app.documents.create_plain("b").id];
         ids.iter().for_each(|&id| app.keep(id, "text"));
         app.list(&ids.map(|id| (id, true)), ids[1]);
         drop(app);
@@ -562,7 +563,7 @@ mod tests {
         let path = dir.path().join("file.txt");
         fs::write(&path, "on disk").unwrap();
         let (app, _) = App::start(dir.path());
-        let ids = [app.documents.open(&path).unwrap().id, app.documents.create("b".into()).id];
+        let ids = [app.documents.open(&path).unwrap().id, app.documents.create_plain("b").id];
         ids.iter().for_each(|&id| app.keep(id, "text"));
         app.list(&ids.map(|id| (id, true)), ids[1]);
         drop(app);
@@ -588,7 +589,7 @@ mod tests {
     fn a_second_app_still_works_but_says_that_it_cannot_recover() {
         let dir = tempfile::tempdir().unwrap();
         let (first, _) = App::start(dir.path());
-        let id = first.documents.create("a".into()).id;
+        let id = first.documents.create_plain("a").id;
         first.keep(id, "a");
         first.list(&[(id, true)], id);
 

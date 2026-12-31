@@ -85,7 +85,9 @@ fn borrow(items: &[Item]) -> Vec<&dyn IsMenuItem<tauri::Wry>> {
 fn build(app: &AppHandle, entry: &MenuEntry) -> tauri::Result<Item> {
     Ok(match entry {
         MenuEntry::Command { id, title, shortcut } => {
-            Box::new(MenuItem::with_id(app, id, title, true, shortcut.as_deref())?)
+            let item = |shortcut| MenuItem::with_id(app, id, title, true, shortcut);
+            // The user can choose a key that native menus do not know. It still works in the page.
+            Box::new(item(shortcut.as_deref()).or_else(|_| item(None))?)
         }
         MenuEntry::Separator => Box::new(PredefinedMenuItem::separator(app)?),
         MenuEntry::Submenu { title, items, role } => {

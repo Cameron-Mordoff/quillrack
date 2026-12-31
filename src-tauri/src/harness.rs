@@ -222,10 +222,11 @@ pub fn harness_append(name: String, line: String) -> Result<(), String> {
 }
 
 /// Changes a file in the test folder the way most programs save, or deletes it if there are no `bytes`.
-/// Returns what it held before.
+/// It can also be the settings file of the test. Returns what it held before.
 #[tauri::command]
 pub fn harness_write(name: String, bytes: Option<Vec<u8>>) -> Result<Option<String>, String> {
-    let dir = env::var_os(DIR).map(PathBuf::from).filter(|_| is_plain_name(&name));
+    let is_allowed = is_plain_name(&name) || name == "app-data/settings.json";
+    let dir = env::var_os(DIR).map(PathBuf::from).filter(|_| is_allowed);
     let path = dir.ok_or("Not a file in the test folder")?.join(name);
     let before = fs::read(&path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let changed = match bytes {

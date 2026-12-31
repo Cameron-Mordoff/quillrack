@@ -156,7 +156,8 @@ export class Searcher {
     const worker = this.#start();
     worker.onmessage = ({ data }: MessageEvent<Reply>) => {
       if (worker !== this.#worker || data.id !== this.#id) return;
-      if ('problem' in data) this.#finish({ state: 'problem', message: data.problem });
+      if ('isTooSlow' in data) this.#finish({ state: 'stopped' });
+      else if ('problem' in data) this.#finish({ state: 'problem', message: data.problem });
       else this.#finish({ state: 'done', value: data.value });
     };
     worker.onerror = (event) => {

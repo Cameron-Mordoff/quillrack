@@ -23,6 +23,7 @@ JavaScript cannot interrupt a regular expression. `^(a+)+$` on a line with 60 le
 
 - **The time limit** is 5 seconds, plus 0.1 seconds per MB of text. After that, the bar says that the pattern was stopped. Typing in the text does not start it again.
 - **A new search** does not wait for that. After about half a second, it replaces one that is still running.
+- **Apple's engine gives up by itself** after a number of steps, and then says that nothing matches. Replace All would skip lines without a word. So on macOS, every "nothing found" is checked with a second search in which the end of the text always matches. If that finds nothing either, the bar says that the pattern takes too long.
 - **The worker gets the whole text once.** After that it gets only the changes. It drops its copy 30 seconds after the bar was closed.
 
 ## How patterns work
@@ -59,5 +60,4 @@ During an endless pattern, the longest pause while typing was 12 ms.
 ## Not covered
 
 - **A pattern without the `u` flag** finds nothing where it would cut an emoji in half.
-- **The worker on macOS** has not run yet. `node scripts/e2e-search.mjs` tests it.
 - **Several cursors:** only the main selection counts until multiple cursors arrive.
