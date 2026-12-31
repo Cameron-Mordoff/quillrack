@@ -1,4 +1,4 @@
-import { history, moveLineUp, redo, undo, undoDepth } from '@codemirror/commands';
+import { history, isolateHistory, moveLineUp, redo, undo, undoDepth } from '@codemirror/commands';
 import { EditorState, type TransactionSpec } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 import {
@@ -239,6 +239,39 @@ describe('random edits in mixed files', () => {
       expect(editor.file, `seed ${seed}, all redone`).toBe(states.at(-1)?.file);
     }
     expect(undone).toBeGreaterThan(1000);
+  });
+
+  it('also match it with hundreds of changes at once, which go another way', () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const next = random(seed);
+      const pieces = ['a', 'bc', '\n', '\r\n', '\r', '\n', '\r\n'];
+      const text = Array.from({ length: 1500 }, () => pieces[next(pieces.length)]).join('') + 'x\ny\r\n';
+      const editor = new Editor(text);
+      const states = [Model.read(text)];
+      for (let step = 0; step < 3; step++) {
+        const model = states.at(-1)!;
+        const editable = model.items.length - 4;
+        const changes: { from: number; to: number; insert: string }[] = [];
+        for (let from = next(4); from <= editable; ) {
+          const to = Math.min(editable, from + next(4));
+          const insert = ['', '\n', 'z', 'q\n', '\n\n', 'r\ns'][next(6)] ?? '';
+          if (to > from || insert) changes.push({ from, to, insert });
+          from = to + 1 + next(6);
+        }
+        expect(changes.length).toBeGreaterThan(100);
+        editor.dispatch({ changes, annotations: isolateHistory.of('full') });
+        states.push(model.edit(changes));
+        expect(editor.file, `seed ${seed}, step ${step}`).toBe(states.at(-1)!.file);
+      }
+      for (const { file } of states.slice(0, -1).toReversed()) {
+        editor.undo();
+        expect(editor.file, `seed ${seed}, undone`).toBe(file);
+      }
+      for (const { file } of states.slice(1)) {
+        editor.redo();
+        expect(editor.file, `seed ${seed}, redone`).toBe(file);
+      }
+    }
   });
 });
 

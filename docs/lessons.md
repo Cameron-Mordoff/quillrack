@@ -42,6 +42,7 @@ Add a lesson in the same change that taught it. A lesson belongs here only if it
 - **Test by hand with normal rights.** An app that is started from an administrator terminal runs as administrator too, and Windows then blocks drops from Explorer. `explorer.exe <path to the app>` starts it with normal rights from any terminal. The title bar says `[Administrator]` otherwise.
 - **Windows and macOS have different web engines.** The same page behaves differently. So far: when colors are drawn, how a runaway regex ends, and who receives a shortcut.
 - **Measure release builds only**, one at a time, with the window visible.
+- **Measure two sizes, not one.** Sorting 50,000 lines took 2.6 seconds, which looked just slow. 200,000 lines took 24 seconds, nine times as long for four times the lines. So the cause was not the amount of work, but a step that went through everything again for each change. Replace All goes through the same step, and its tests had not shown anything, because they are small.
 
 ## Tauri on Windows and macOS
 

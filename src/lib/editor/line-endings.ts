@@ -14,6 +14,7 @@ import {
   RangeValue,
   StateEffect,
   StateField,
+  type ChangeDesc,
   type EditorState,
   type Extension,
   type Range,
@@ -99,9 +100,33 @@ const endingsField = StateField.define<Endings>({
     }
     if (!transaction.docChanged || (!endings.others.size && !restored.length)) return endings;
     const add = isRestoring ? restored : marksForNewBreaks(endings, transaction);
-    return { ...endings, others: endings.others.map(transaction.changes).update({ add, sort: true }) };
+    return { ...endings, others: moveMarks(endings.others, transaction.changes).update({ add, sort: true }) };
   },
 });
+
+/** From here on, going through all marks once is faster than looking for each one in the changes. */
+const MANY_CHANGES = 100;
+
+/** Where the marks are after the changes. Those of deleted breaks are gone. */
+function moveMarks(marks: RangeSet<Mark>, changes: ChangeDesc): RangeSet<Mark> {
+  let count = 0;
+  changes.iterChangedRanges(() => count++, true);
+  if (count < MANY_CHANGES) return marks.map(changes);
+
+  const moved = new RangeSetBuilder<Mark>();
+  const mark = marks.iter();
+  let shift = 0;
+  const moveUntil = (end: number) => {
+    for (; mark.value && mark.from < end; mark.next()) moved.add(mark.from + shift, mark.from + shift, mark.value);
+  };
+  changes.iterChangedRanges((from, to, _newFrom, newTo) => {
+    moveUntil(from);
+    while (mark.value && mark.from < to) mark.next();
+    shift = newTo - to;
+  }, true);
+  moveUntil(Infinity);
+  return moved.finish();
+}
 
 function marksForNewBreaks(endings: Endings, { changes, startState }: Transaction): Range<Mark>[] {
   const marks: Range<Mark>[] = [];
