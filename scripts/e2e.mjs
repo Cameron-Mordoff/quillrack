@@ -9,7 +9,7 @@ const files = Object.fromEntries(readdirSync(fixtures).map((name) => [name, join
 
 const report = await runScenario({ kind: 'roundtrip' }, files, (dir) => ({
   changed: Object.keys(files).filter((name) => !readFileSync(join(dir, name)).equals(readFileSync(files[name]))),
-  extra: readdirSync(dir).filter((name) => !(name in files) && name !== 'pick' && name !== 'result.json'),
+  extra: readdirSync(dir).filter((name) => !(name in files) && !['pick', 'result.json', 'app-data'].includes(name)),
 }));
 
 // Editing a mixed file must leave the other lines alone. The new line copies the ending above it.

@@ -1,11 +1,11 @@
 //! Decides whether a file can be edited without damaging it, and turns editor text back into bytes.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::charset::{self, Charset};
 
 /// How the lines of a file end. The editor keeps track of them and sends them back when saving.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LineEnding {
     Lf,

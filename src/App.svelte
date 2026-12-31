@@ -16,6 +16,11 @@
   const { file, edited } = $derived(workspace.active);
   $effect(() => void setTitle(`${edited ? '\u25cf ' : ''}${file.name} - Quillrack`));
   $effect(() => void setUnsaved(workspace.unsaved));
+  $effect(() => {
+    // Everything that the recovery files hold, apart from the text itself.
+    for (const tab of workspace.tabs) void [tab.file, tab.edited, tab === workspace.active];
+    workspace.recovery.tabsChanged();
+  });
 </script>
 
 <div class="app">

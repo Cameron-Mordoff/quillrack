@@ -5,7 +5,7 @@ import {
   contents,
   convertLineEndings,
   fileText,
-  lineEnding,
+  replaceText,
   sameContents,
   type Contents,
   type LineEnding,
@@ -21,19 +21,24 @@ import {
   closeWindow,
   convertDocument,
   errorMessage,
-  interruptedSaves,
   newDocument,
+  openBackups,
   openDocuments,
   openLicenses,
   quit,
   readDocument,
+  readDraft,
   reopenClosedDocument,
   reopenDocumentAs,
   saveDocument,
   saveDocumentAs,
   type DocumentInfo,
+  type Opened,
+  type RestoredTab,
+  type Start,
 } from '../ipc';
 import { untitledName } from './names';
+import { Recovery } from './recovery';
 import { Tab } from './tab.svelte';
 
 export const LINE_ENDINGS: Record<LineEnding, string> = { lf: 'LF', crlf: 'CRLF', cr: 'CR', mixed: 'Mixed' };
@@ -47,6 +52,8 @@ export class Workspace {
   tabs: readonly Tab[];
   active: Tab;
   message = $state('');
+  /** The ID of a command that helps with what the message says. */
+  offer = $state<string>();
   busy = $state(false);
   position = $state.raw({ line: 1, column: 1, selected: 0, cursors: 1 });
   /** Whether closing the app now could lose something. */
@@ -59,9 +66,22 @@ export class Workspace {
   /** Takes the place of the last tab. Kept for the next time if the user cancels. */
   #spare?: DocumentInfo;
 
-  /** `first` is the empty document to start with. */
-  constructor(first: DocumentInfo) {
-    const tab = new Tab(first, this.#createState(first, ''));
+  readonly #start: Start;
+  readonly recovery = new Recovery(
+    () => ({
+      tabs: this.tabs.map((tab) => ({
+        id: tab.file.id,
+        edited: tab.edited,
+        contents: contents(this.#stateOf(tab)),
+      })),
+      active: this.active.file.id,
+    }),
+    (error) => (this.message = errorMessage(error)),
+  );
+
+  constructor(start: Start) {
+    this.#start = start;
+    const tab = new Tab(start.empty, this.#createState(start.empty, ''));
     this.tabs = $state.raw([tab]);
     this.active = $state.raw(tab);
   }
@@ -72,9 +92,7 @@ export class Workspace {
     this.active.state = this.#createState(this.active.file, '');
     this.#view = new EditorView({ parent: host, state: this.active.state });
     this.#view.focus();
-    void interruptedSaves().then((backups) => {
-      if (backups.length) this.message = `A save was cut off. The version from before is at ${backups.join(', ')}`;
-    });
+    void this.#restore(this.#start);
     return () => this.#view.destroy();
   }
 
@@ -83,8 +101,8 @@ export class Workspace {
       if (docChanged || selectionSet) this.position = positionOf(state);
       const [before, now] = [contents(startState), contents(state)];
       if (now.doc === before.doc && now.endings === before.endings) return;
-      this.active.textEdited = !sameContents(now, this.active.saved);
-      this.active.lineEnding = lineEnding(now);
+      this.active.changed(now);
+      this.recovery.typed();
     });
   }
 
@@ -118,7 +136,7 @@ export class Workspace {
   #run(action: () => Promise<void>): Promise<void> {
     if (this.busy) return Promise.resolve();
     this.busy = true;
-    this.message = '';
+    this.#clearMessage();
     const run = async () => {
       try {
         await action();
@@ -132,13 +150,18 @@ export class Workspace {
     return (this.#running = run());
   }
 
+  #clearMessage(): void {
+    this.message = '';
+    this.offer = undefined;
+  }
+
   // Tabs
 
   activate(tab: Tab): void {
     if (tab !== this.active) {
       this.#park();
       this.#show(tab);
-      if (!this.busy) this.message = '';
+      if (!this.busy) this.#clearMessage();
     }
     this.#view.focus();
   }
@@ -181,14 +204,22 @@ export class Workspace {
 
   create = () => this.#run(async () => this.#add(await newDocument(this.#newName()), ''));
 
-  open = () =>
+  open = () => this.#run(async () => this.#openAll(await openDocuments()));
+
+  /** The originals of files whose save was cut off. */
+  openBackups = () =>
     this.#run(async () => {
-      const { documents, failed } = await openDocuments();
-      // The marks cost nothing, and show in the profiler and the benchmarks.
-      performance.mark('open:info');
-      for (const info of documents) await this.#open(info);
-      this.message = failed.map(errorMessage).join(' ');
+      const opened = await openBackups();
+      if (opened.documents.length || opened.failed.length) await this.#openAll(opened);
+      else this.message = 'There are no backups, because every save was completed.';
     });
+
+  async #openAll({ documents, failed }: Opened): Promise<void> {
+    // The marks cost nothing, and show in the profiler and the benchmarks.
+    performance.mark('open:info');
+    for (const info of documents) await this.#open(info);
+    this.message = failed.map(errorMessage).join(' ');
+  }
 
   showLicenses = () => this.#run(async () => this.#open(await openLicenses()));
 
@@ -216,6 +247,58 @@ export class Workspace {
       this.tabs = [...this.tabs, tab];
     }
     this.#show(tab);
+  }
+
+  // Restoring
+
+  /** Brings back what was open when the app or the page stopped without closing. */
+  #restore({ tabs, active, failed, canRecover, backups }: Start): Promise<void> {
+    // Something may have gone wrong already, such as showing the menu.
+    const messages = [this.message, ...failed.map(errorMessage)].filter(Boolean);
+    return this.#run(async () => {
+      const restored: Tab[] = [];
+      // If this fails, recovery does not start, and everything stays on disk for the next time.
+      for (const tab of tabs) restored.push(await this.#restoreTab(tab));
+      const shown = restored[active];
+      if (shown) {
+        const { active: empty } = this;
+        this.#park();
+        this.tabs = empty.untouched ? restored : [...restored, empty];
+        this.#show(shown);
+        if (empty.untouched) void closeDocument(empty.file.id);
+      }
+      const unsaved = restored.filter(({ edited }) => edited);
+      if (canRecover) {
+        this.recovery.start(unsaved.map((tab) => [tab.file.id, contents(this.#stateOf(tab))]));
+      }
+
+      if (shown) {
+        const back = unsaved.length ? 'unsaved text is' : 'tabs are';
+        messages.unshift(`Quillrack did not close normally. Your ${back} back.`);
+      }
+      if (backups.length) {
+        messages.push(`A save was cut off. The version from before is at ${backups.join(', ')}`);
+        this.offer = 'file.openBackups';
+      }
+      this.message = messages.join(' ');
+    });
+  }
+
+  async #restoreTab({ document: file, hasFileText, draft }: RestoredTab): Promise<Tab> {
+    const text = hasFileText ? await readText(file) : '';
+    if (!draft) return new Tab(file, this.#createState(file, text));
+
+    const unsaved = decode(await readDraft(file.id));
+    if (!hasFileText && !file.isNew) {
+      const tab = new Tab(file, this.#createState({ ...file, lineEnding: draft }, unsaved));
+      tab.saved = null;
+      tab.changed(contents(tab.state));
+      return tab;
+    }
+    const tab = new Tab(file, this.#createState(file, text));
+    tab.state = tab.state.update(replaceText(tab.state, unsaved, draft)).state;
+    tab.changed(contents(tab.state));
+    return tab;
   }
 
   // Closing
@@ -312,8 +395,7 @@ export class Workspace {
         const state = this.#createState(info, await readText(info));
         this.#setState(tab, state);
         tab.saved = contents(state);
-        tab.lineEnding = lineEnding(tab.saved);
-        tab.textEdited = false;
+        tab.changed(tab.saved);
         tab.file = info;
       } catch (error) {
         this.#setState(tab, before);
@@ -367,7 +449,7 @@ export class Workspace {
     tab.saved = current;
     tab.file = info;
     // Typing may have continued during the save.
-    tab.textEdited = !sameContents(contents(this.#stateOf(tab)), current);
+    tab.changed(contents(this.#stateOf(tab)));
   }
 }
 

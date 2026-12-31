@@ -126,6 +126,16 @@ fn open_only(
     Ok(Some(info))
 }
 
+/// Where the app keeps its own files. Each test has its own, so none sees what another one left.
+pub fn data_folder(usual: PathBuf) -> PathBuf {
+    if let Some(dir) = env::var_os(DIR) {
+        return PathBuf::from(dir).join("app-data");
+    }
+    // The sandbox check has to use the usual one. It starts the app several times, always empty.
+    let _ = fs::remove_dir_all(usual.join("session"));
+    usual
+}
+
 /// What to run, as JSON. The scripts set it.
 #[tauri::command]
 pub fn harness_scenario() -> Option<String> {

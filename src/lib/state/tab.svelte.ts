@@ -1,5 +1,5 @@
 import type { EditorState, StateEffect } from '@codemirror/state';
-import { contents, lineEnding, type Contents, type LineEnding } from '../editor/line-endings';
+import { contents, lineEnding, sameContents, type Contents, type LineEnding } from '../editor/line-endings';
 import { languageOf } from '../editor/setup';
 import type { DocumentInfo } from '../ipc';
 
@@ -14,8 +14,8 @@ export class Tab {
 
   /** Text, undo history and selection. Out of date while the tab is shown, because the editor has it then. */
   state: EditorState;
-  /** What the file on disk holds. */
-  saved: Contents;
+  /** What the file on disk holds. Null if it could not be read, so that any text counts as unsaved. */
+  saved: Contents | null;
   scroll?: StateEffect<unknown>;
 
   constructor(file: DocumentInfo, state: EditorState) {
@@ -23,6 +23,12 @@ export class Tab {
     this.state = state;
     this.saved = contents(state);
     this.lineEnding = $state(lineEnding(this.saved));
+  }
+
+  /** The text is different now. */
+  changed(now: Contents): void {
+    this.textEdited = !this.saved || !sameContents(now, this.saved);
+    this.lineEnding = lineEnding(now);
   }
 
   /** An empty new file. Opening a file takes its place. */

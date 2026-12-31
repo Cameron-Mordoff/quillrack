@@ -60,6 +60,23 @@ pub enum AppError {
 
     #[error("The editor sent text that cannot be saved safely. Nothing was written.")]
     InvalidText,
+
+    #[error("Unsaved text is not protected against a crash right now: {source}")]
+    Unprotected { source: io::Error },
+
+    #[error("The recovery files from last time cannot be used. They are kept at {}", kept_at.display())]
+    DamagedSession { kept_at: PathBuf },
+
+    #[error("The unsaved text of \"{name}\" is damaged. It is kept at {}", kept_at.display())]
+    DamagedDraft { name: String, kept_at: PathBuf },
+
+    #[error(
+        "\"{name}\" changed on disk in the meantime. The tab has your unsaved text. Use Save As to keep both."
+    )]
+    DraftConflict { name: String },
+
+    #[error("The tab has your unsaved text, but \"{name}\" itself could not be read: {reason}")]
+    DraftOnly { name: String, reason: String },
 }
 
 impl AppError {
@@ -80,6 +97,11 @@ impl AppError {
             Self::ReadOnly { .. } => "readOnly",
             Self::NotOpen => "notOpen",
             Self::InvalidText => "invalidText",
+            Self::Unprotected { .. } => "unprotected",
+            Self::DamagedSession { .. } => "damagedSession",
+            Self::DamagedDraft { .. } => "damagedDraft",
+            Self::DraftConflict { .. } => "draftConflict",
+            Self::DraftOnly { .. } => "draftOnly",
         }
     }
 }

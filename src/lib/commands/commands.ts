@@ -10,6 +10,7 @@ export function createCommands(workspace: Workspace, mac: boolean): Command[] {
     { id: 'file.open', title: 'Open…', key: 'Mod-o', run: () => void workspace.open() },
     { id: 'file.save', title: 'Save', key: 'Mod-s', run: () => void workspace.save() },
     { id: 'file.reopen', title: 'Reopen Closed File', key: 'Mod-Shift-t', run: () => void workspace.reopenClosed() },
+    { id: 'file.openBackups', title: 'Open Backups of Interrupted Saves', run: () => void workspace.openBackups() },
     { id: 'file.saveAs', title: 'Save As…', key: 'Mod-Shift-s', run: () => void workspace.saveAs() },
 
     { id: 'tab.close', title: 'Close Tab', key: 'Mod-w', run: () => void workspace.closeTab() },
@@ -67,6 +68,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     command('file.new'),
     command('file.open'),
     command('file.reopen'),
+    command('file.openBackups'),
     separator,
     command('file.save'),
     command('file.saveAs'),

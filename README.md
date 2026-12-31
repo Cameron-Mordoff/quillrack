@@ -42,7 +42,8 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 - **Read-only when unsure.** A file it can't save safely, such as a binary file or one with invalid characters, opens read-only and says why.
 - **Native menus and shortcuts.** Every command is in the menu bar of your system. The status bar shows the cursor position, encoding and line endings, and lets you change the last two.
 - **Tabs.** Open several files at once, drag tabs into order and reopen one you closed. Each tab keeps its own undo history and scroll position.
-- **Asks before closing.** Closing a tab, the window or the app asks about every unsaved change. A crash can still lose unsaved text, until recovery arrives in Phase 2.
+- **Asks before closing.** Closing a tab, the window or the app asks about every unsaved change.
+- **Unsaved text survives a crash.** Quillrack keeps a copy while you type, and brings your tabs back after a crash, a forced quit or a power cut. At most the last two seconds of typing are lost. In very large files it can be more: about 4 seconds at 10 MB and 20 seconds at 50 MB.
 - **Large files.** Tested with files up to 100 MB.
 
 ### Planned for 1.0
@@ -58,6 +59,8 @@ Quillrack sits between Notepad and VS Code. It's for the loose files that IT wor
 ### Private by design
 
 No telemetry, no accounts and no cloud features. Your files stay on your computer.
+
+The copies of unsaved text are readable only for your user account, and are deleted when you save or discard the text. They are not encrypted.
 
 ## Performance
 

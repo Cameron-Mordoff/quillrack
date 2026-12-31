@@ -7,6 +7,7 @@
   const { workspace, commands }: { workspace: Workspace; commands: CommandRegistry } = $props();
   const tab = $derived(workspace.active);
   const file = $derived(tab.file);
+  const offer = $derived(workspace.offer ? commands.get(workspace.offer) : undefined);
 
   /** The lists show the current value and run a command. They never hold a value themselves. */
   function pick(event: Event & { currentTarget: HTMLSelectElement }) {
@@ -34,6 +35,9 @@
 
 <footer>
   <span class="message" role="status" title={workspace.message}>{workspace.message}</span>
+  {#if offer}
+    <button onclick={() => commands.run(offer.id, 'page')}>{offer.title}</button>
+  {/if}
   {#if file.readOnly}
     <span class="read-only">Read-only: {file.readOnly}</span>
   {/if}
@@ -80,6 +84,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--fg);
+  }
+  button {
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+  }
+  button:hover {
+    background: var(--active-line);
   }
   .position {
     font-variant-numeric: tabular-nums;
