@@ -43,6 +43,9 @@ struct ListedTab {
     pinned: bool,
     #[serde(default)]
     place: Place,
+    /// The language that the user picked. Only the page knows what it means.
+    #[serde(default)]
+    language: Option<String>,
 }
 
 /// Where the user was in a text, in the units of the editor. Only the page knows what they mean.
@@ -91,6 +94,7 @@ pub struct OpenTab {
     draft: Option<LineEnding>,
     pinned: bool,
     place: Place,
+    language: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -103,6 +107,7 @@ pub struct StartTab {
     draft: Option<LineEnding>,
     pinned: bool,
     place: Place,
+    language: Option<String>,
 }
 
 /// Everything the page needs when it starts.
@@ -171,13 +176,20 @@ impl Session {
                     List::default()
                 }
             };
-            for ListedTab { document, draft, pinned, place } in list.tabs {
+            for ListedTab { document, draft, pinned, place, language } in list.tabs {
                 let document = documents.expect(document);
                 let line_ending = draft.as_ref().map(|(_, line_ending)| *line_ending);
                 if let Some((draft, _)) = draft {
                     files.texts.insert(document.id, Texts { writing: None, complete: Some(draft) });
                 }
-                tabs.push(StartTab { document, is_waiting: true, draft: line_ending, pinned, place });
+                tabs.push(StartTab {
+                    document,
+                    is_waiting: true,
+                    draft: line_ending,
+                    pinned,
+                    place,
+                    language,
+                });
             }
             Ok((list.active, !list.complete))
         });
@@ -188,8 +200,14 @@ impl Session {
         });
         if tabs.is_empty() {
             let document = new_file.create("Untitled".to_owned(), documents);
-            let place = Place::default();
-            tabs.push(StartTab { document, is_waiting: false, draft: None, pinned: false, place });
+            tabs.push(StartTab {
+                document,
+                is_waiting: false,
+                draft: None,
+                pinned: false,
+                place: Place::default(),
+                language: None,
+            });
         }
         let active = active.min(tabs.len() - 1);
         Start { tabs, active, failed, is_cut_off, can_recover, backups: documents.interrupted_saves() }
@@ -274,7 +292,13 @@ impl Session {
                 if tab.id == active {
                     list.active = list.tabs.len();
                 }
-                list.tabs.push(ListedTab { document, draft, pinned: tab.pinned, place: tab.place });
+                list.tabs.push(ListedTab {
+                    document,
+                    draft,
+                    pinned: tab.pinned,
+                    place: tab.place,
+                    language: tab.language.clone(),
+                });
             }
             files
                 .texts
@@ -389,7 +413,13 @@ mod tests {
     }
 
     fn tab(id: u32, has_draft: bool) -> OpenTab {
-        OpenTab { id, draft: has_draft.then_some(LineEnding::Lf), pinned: false, place: Place::default() }
+        OpenTab {
+            id,
+            draft: has_draft.then_some(LineEnding::Lf),
+            pinned: false,
+            place: Place::default(),
+            language: None,
+        }
     }
 
     fn texts(dir: &Path) -> usize {
@@ -443,7 +473,7 @@ mod tests {
         let ids = [app.documents.open(&path).unwrap().id, app.documents.create_plain("new").id];
         app.keep(ids[1], "typed");
         let mut open = [tab(ids[0], false), tab(ids[1], true)];
-        (open[0].pinned, open[0].place) = (true, place);
+        (open[0].pinned, open[0].place, open[0].language) = (true, place, Some("yaml".to_owned()));
         app.session.save_list(&app.documents, &open, ids[1]).unwrap();
         app.session.end();
         // The page may still be busy.
@@ -457,8 +487,10 @@ mod tests {
             let [file, new] = &start.tabs[..] else { panic!("{} tabs", start.tabs.len()) };
             assert_eq!((file.pinned, file.place, file.draft), (true, place, None));
             assert_eq!((new.pinned, new.draft, start.active), (false, Some(LineEnding::Lf), 1));
+            assert_eq!((file.language.as_deref(), &new.language), (Some("yaml"), &None));
             let mut open = [tab(file.document.id, false), tab(new.document.id, true)];
-            (open[0].pinned, open[0].place) = (file.pinned, file.place);
+            (open[0].pinned, open[0].place, open[0].language) =
+                (file.pinned, file.place, file.language.clone());
             app.session.save_list(&app.documents, &open, new.document.id).unwrap();
             app.session.end();
         }

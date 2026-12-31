@@ -147,7 +147,7 @@ Handle these in the design. They are expensive to add later.
 6. **Recovery data is sensitive.** Unsaved tabs may hold passwords or tokens. Store them in the per-user app data folder with user-only permissions, delete them when a tab is discarded, and offer a setting to turn recovery off. Document that they are not encrypted. `docs/decisions/0009-recovery.md` says how it works, and `0013-settings.md` what happens when it is turned off.
 7. **Large files.** Highlighting is the slow part, not the file size. The first limit comes from `docs/measurements/phase-0.md`; the others still need measuring:
    - Up to 2 MB: everything on
-   - 2 to 20 MB: highlighting off by default, with one click to turn it on
+   - 2 to 20 MB: highlighting off by default, with one click to turn it on. Picking the language in the status bar does that: see `docs/decisions/0014-languages.md`
    - 20 to 100 MB: wrapping and folding off by default too
    - Over 100 MB: read-only viewer that reads chunks through Rust
    - Very long lines can be slower than large files, so size alone is not a safe limit
@@ -171,6 +171,8 @@ Use the first confident answer:
 6. Content scoring, for untitled and unknown files
 
 Content scoring reads only the first 64 KB. It runs on paste into an empty tab and stops once the user picks a language. Below the confidence threshold, stay on plain text: a wrong guess is worse than none.
+
+All of this works since Phase 2, apart from the user's own file associations. `docs/decisions/0014-languages.md` says how, and how often it is right.
 
 `@codemirror/language-data` 6.5.2 lists 143 languages, including PowerShell, YAML, JSON, XML, Dockerfile, Nginx, TOML, Shell and SQL. **It has no Batch, Terraform/HCL, Bicep, KQL or log support.** Those need community packages or small custom grammars. Check the license of any package first.
 

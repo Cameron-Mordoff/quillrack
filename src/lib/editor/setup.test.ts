@@ -1,9 +1,11 @@
 import { history, undo } from '@codemirror/commands';
-import { language } from '@codemirror/language';
+import { language, StreamLanguage, type Language } from '@codemirror/language';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
-import { describe, expect, it } from 'vitest';
-import { editorExtensions, fontNames, highlighting, preferences, type Preferences } from './setup';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { changeColors, createState, editorExtensions, fontNames, preferences, type Preferences } from './setup';
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('editorExtensions', () => {
   it('builds a valid state with undo history', () => {
@@ -71,14 +73,18 @@ it('reads a list of fonts, with or without quotation marks', () => {
   expect(fontNames('')).toEqual([]);
 });
 
-describe('highlighting', () => {
-  const MB = 1024 * 1024;
-  const languageFor = (name: string, size: number) =>
-    EditorState.create({ extensions: highlighting(name, size) }).facet(language)?.name;
-
-  it('is on for JSON up to 2 MB and off above that', () => {
-    expect(languageFor('Settings.JSON', 2 * MB)).toBe('json');
-    expect(languageFor('settings.json', 2 * MB + 1)).toBeUndefined();
-    expect(languageFor('notes.txt', 10)).toBeUndefined();
-  });
+it('changes the colors only if that is needed', () => {
+  vi.stubGlobal('document', { querySelector: () => null });
+  const [a, b] = [1, 2].map(() => StreamLanguage.define({ token: (stream) => (stream.skipToEnd(), null) }));
+  let state = createState({ text: { doc: '{}', ending: 'lf' } });
+  const change = (to?: Language) => {
+    const effects = changeColors(state, to);
+    if (effects) state = state.update({ effects }).state;
+    return effects !== undefined;
+  };
+  expect(change()).toBe(false);
+  expect([change(a), change(a), change(b)]).toEqual([true, false, true]);
+  expect(state.facet(language)).toBe(b);
+  expect([change(), change()]).toEqual([true, false]);
+  expect(state.facet(language)).toBeNull();
 });

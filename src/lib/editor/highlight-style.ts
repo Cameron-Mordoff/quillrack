@@ -1,4 +1,5 @@
 import { defaultHighlightStyle, HighlightStyle } from '@codemirror/language';
+import { tags } from '@lezer/highlight';
 
 /** CodeMirror's default colors are made for a light background. These replace them on a dark one. */
 export const DARK: Record<string, string> = {
@@ -18,9 +19,15 @@ export const DARK: Record<string, string> = {
   '#f00': '#ff8a80',
 };
 
+/** What the default style leaves black: keys in JSON, attributes in XML, options and usual commands in scripts. */
+const MORE = [
+  { tag: tags.propertyName, color: '#00c' },
+  { tag: tags.standard(tags.variableName), color: '#256' },
+];
+
 /** The default style, with colors that follow the system's light or dark mode. */
 export const highlightStyle = HighlightStyle.define(
-  defaultHighlightStyle.specs.map(({ color, ...spec }) => ({
+  [...defaultHighlightStyle.specs, ...MORE].map(({ color, ...spec }) => ({
     ...spec,
     ...(typeof color === 'string' && { color: `light-dark(${color}, ${DARK[color] ?? 'inherit'})` }),
   })),

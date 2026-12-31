@@ -29,6 +29,8 @@ export interface OpenTab {
   contents: Contents | null;
   pinned: boolean;
   place: Place;
+  /** The ID of the language that the user picked. */
+  language: string | null;
 }
 
 export interface Open {
@@ -238,11 +240,12 @@ export class Recovery {
     for (const [id, { contents }] of this.#kept) {
       if (!edited.has(id) || (!this.#keepsTexts && contents)) this.#kept.delete(id);
     }
-    const listed = tabs.map(({ id, pinned, place }) => ({
+    const listed = tabs.map(({ id, pinned, place, language }) => ({
       id,
       draft: this.#kept.get(id)?.ending ?? null,
       pinned,
       place,
+      language,
     }));
     await this.#store.saveSession(listed, active);
   }

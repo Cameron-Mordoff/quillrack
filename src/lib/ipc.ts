@@ -54,6 +54,8 @@ export interface StartTab {
   draft: LineEnding | null;
   pinned: boolean;
   place: Place;
+  /** The ID of the language that the user picked. */
+  language: string | null;
 }
 
 /** How a new file is written. Mirrors NewFile in src-tauri/src/files/mod.rs. */
@@ -101,6 +103,8 @@ export interface SessionTab {
   draft: LineEnding | null;
   pinned: boolean;
   place: Place;
+  /** The ID of the language that the user picked. */
+  language: string | null;
 }
 
 /** Writes down what is open. */

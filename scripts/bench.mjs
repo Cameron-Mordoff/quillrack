@@ -5,16 +5,20 @@
 //   npm run bench -- reload <file in bench-data> [runs] [--plain]
 //   npm run bench -- search <file in bench-data> [runs] [--plain]
 //   npm run bench -- typing <file in bench-data> [--plain] [--pace=<ms>] [--parse-ahead]
+//   npm run bench -- languages
 // session starts the app with tabs from last time.
 // reload adds a line to the file while it is open.
 // search finds text, types with the search bar open, and replaces everything.
-// --plain renames the file to .txt, which turns highlighting off.
+// typing picks the language itself if the file is too long to get colors by default.
+// languages types at the end of a 2 MB file in each common language.
+// --plain renames the file to .txt, which turns the colors off.
 // --tabs opens the file that many times, each in its own tab, and measures the last one.
 // --pace waits after each character. 33 is a held-down key; the default is one per frame.
 // --parse-ahead finishes parsing the file before typing starts.
 import { execFileSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import os from 'node:os';
-import { join } from 'node:path';
+import { basename, join, parse } from 'node:path';
 import { launch, prepare, remove, root, runScenario } from './harness.mjs';
 
 const flags = process.argv.slice(2).filter((arg) => arg.startsWith('--'));
@@ -22,10 +26,11 @@ const [kind, ...rest] = process.argv.slice(2).filter((arg) => !arg.startsWith('-
 const plain = flags.includes('--plain');
 const pace = Number(flags.find((flag) => flag.startsWith('--pace='))?.slice(7) ?? 0);
 const tabs = Number(flags.find((flag) => flag.startsWith('--tabs='))?.slice(7) ?? 1);
-const source = kind === 'startup' ? null : rest.shift();
-const runs = Number(rest[0] ?? { startup: 10, session: 5, open: 3, reload: 1, search: 1, typing: 1 }[kind]);
-if (!['startup', 'session', 'open', 'reload', 'search', 'typing'].includes(kind) || (kind !== 'startup' && !source)) {
-  console.error('Usage: npm run bench -- startup | session <file> | open <file> | reload <file> | search <file> | typing <file>. See scripts/bench.mjs.');
+const needsFile = !['startup', 'languages'].includes(kind);
+const source = needsFile ? rest.shift() : null;
+const runs = Number(rest[0] ?? { startup: 10, session: 5, open: 3, reload: 1, search: 1, typing: 1, languages: 1 }[kind]);
+if (!['startup', 'session', 'open', 'reload', 'search', 'typing', 'languages'].includes(kind) || (needsFile && !source)) {
+  console.error('Usage: npm run bench -- startup | session <file> | open <file> | reload <file> | search <file> | typing <file> | languages. See scripts/bench.mjs.');
   process.exit(2);
 }
 
@@ -70,9 +75,13 @@ function median(reports) {
   return Object.fromEntries(Object.keys(first).map((key) => [key, median(reports.map((report) => report[key]))]));
 }
 
-const name = plain ? source?.replace(/\.json$/, '.txt') : source;
+const name = source && (plain ? `${parse(source).name}.txt` : basename(source));
 const copies = Array.from({ length: source ? tabs : 0 }, (_, index) => (index ? `${index + 1}-${name}` : name));
-const files = Object.fromEntries(copies.map((copy) => [copy, join(root, 'bench-data', source)]));
+const files = Object.fromEntries(
+  kind === 'languages'
+    ? readdirSync(join(root, 'bench-data/code')).map((name) => [name, join(root, 'bench-data/code', name)])
+    : copies.map((copy) => [copy, join(root, 'bench-data', source)]),
+);
 const reports = [];
 
 /** Opens the files once, and then measures the starts after that. */

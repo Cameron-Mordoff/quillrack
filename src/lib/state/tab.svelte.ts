@@ -1,7 +1,8 @@
-import type { EditorState, StateEffect } from '@codemirror/state';
+import type { EditorState, StateEffect, Text } from '@codemirror/state';
 import { contents, lineEnding, sameContents, type Contents, type LineEnding } from '../editor/line-endings';
-import { languageOf } from '../editor/setup';
 import type { DocumentInfo, OnDisk, Place, StartTab } from '../ipc';
+import { detect } from '../languages/detect';
+import { CHOSEN_LIMIT, COLOR_LIMIT, languageWithId, PLAIN, type Language } from '../languages/list';
 
 /** Something about one tab that stays until it is solved or dismissed. */
 export interface Notice {
@@ -28,7 +29,18 @@ export class Tab {
   readonly isMissing = $derived.by(() => this.onDisk?.state === 'missing' && !this.file.readOnly);
   /** Converting counts as a change, even if the text is the same. */
   readonly edited = $derived.by(() => this.textEdited || this.file.converted || this.isMissing);
-  readonly language = $derived.by(() => languageOf(this.file.name, this.file.size));
+  /** The language that the user picked. Undefined to find it out. */
+  chosen = $state.raw<Language>();
+  /** What the name and the text say. Undefined if they are not clear. */
+  detected = $state.raw<Language>();
+  readonly language = $derived.by(() => this.chosen ?? this.detected ?? PLAIN);
+  /** In characters. */
+  length = $state(0);
+  readonly isTooLong = $derived.by(
+    () => this.language !== PLAIN && this.length > (this.chosen ? CHOSEN_LIMIT : COLOR_LIMIT),
+  );
+  /** The language whose colors the text gets. */
+  readonly colors = $derived.by(() => (this.isTooLong ? PLAIN : this.language));
 
   /** Text, undo history and selection. Out of date while the tab is shown, because the editor has it then. */
   state: EditorState;
@@ -45,16 +57,19 @@ export class Tab {
     this.state = state;
     this.saved = contents(state);
     this.lineEnding = $state(lineEnding(this.saved));
+    this.length = state.doc.length;
+    this.findLanguage(state.doc);
   }
 
   /** What Rust knows about a tab when the app starts. */
-  static from({ document, isWaiting, draft, pinned, place }: StartTab, state: EditorState): Tab {
+  static from({ document, isWaiting, draft, pinned, place, language }: StartTab, state: EditorState): Tab {
     const tab = new Tab(document, state);
     tab.isWaiting = isWaiting;
     tab.textEdited = draft !== null;
     tab.lineEnding = draft ?? document.lineEnding ?? 'lf';
     tab.pinned = pinned;
     tab.place = place;
+    if (language !== null) tab.chosen = languageWithId(language);
     return tab;
   }
 
@@ -62,6 +77,12 @@ export class Tab {
   changed(now: Contents): void {
     this.textEdited = !this.saved || !sameContents(now, this.saved);
     this.lineEnding = lineEnding(now);
+    this.length = now.doc.length;
+  }
+
+  /** Looks at the name and the text. What was found before stays until something else is clear. */
+  findLanguage(doc: Text): void {
+    this.detected = detect(this.file.name, doc) ?? this.detected;
   }
 
   /** An empty new file. Opening a file takes its place. */
