@@ -125,7 +125,7 @@ export function readValues(text: string): Read {
         const value = valueOf(shortcut);
         shortcutLines.set(shortcut.key, lineOf(shortcut));
         if (typeof value === 'string') values.shortcuts[shortcut.key] = value;
-        else problems.push({ line: lineOf(shortcut), message: `"${shortcut.key}" has to be a shortcut such as "Ctrl+Shift+P"` });
+        else problems.push({ line: lineOf(shortcut), message: `"${shortcut.key}" has to be a shortcut such as "Ctrl+Shift+Y"` });
       }
     } else if (Object.hasOwn(SETTINGS, key)) {
       const setting = SETTINGS[key as keyof typeof SETTINGS];

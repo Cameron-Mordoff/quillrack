@@ -37,8 +37,9 @@ type Scenario =
    * Adds `line` at the end and saves. The result holds the message the user would see.
    * `pause` is how long to wait in ms once the file is open, so the script can change it first.
    * `copy` uses Save As, and then opens the file again, so that there are two tabs.
+   * With `from`, someone drops the file on the window, or it is in the list of recent files.
    */
-  | { kind: 'append'; files: [string]; line: string; pause: number; copy?: boolean };
+  | { kind: 'append'; files: [string]; line: string; pause: number; copy?: boolean; from?: 'drop' | 'recent' };
 
 /** For the other e2e scripts. All of them report the tabs that came back. */
 type RecoveryScenario =
@@ -86,6 +87,19 @@ type Step =
   | { wheel: number; ctrl?: boolean }
   /** Clicks beside this line to fold or unfold it. */
   | { clickFold: number }
+  /** Runs the second command while the first one is still at work. */
+  | { command: string; meanwhile: string }
+  /** Types into the command palette, or presses a key there. */
+  | { palette: string; took?: string }
+  | { inPalette: string; times?: number }
+  /** Clicks on the choice with this name in the palette. */
+  | { clickPalette: string }
+  /** Clicks into the text, as far as the focus is concerned. */
+  | { focusText: true }
+  /** Drops these files or folders from the test folder on the window. */
+  | { drop: string[] }
+  /** Picks the recent file with this name in the menu. */
+  | { openRecent: string }
   /** Selects a part of the text, as offsets. */
   | { select: [number, number] }
   /** Types at the end for this many ms, or at every cursor if there are several, and reports the longest time in which nothing else could happen. */
@@ -599,7 +613,9 @@ function look() {
     selected: state.sliceDoc(state.selection.main.from, state.selection.main.to),
     marked: [...document.querySelectorAll('.cm-search-match')].map((element) => element.textContent),
     hidden: document.visibilityState === 'hidden',
-    isInText: editor().hasFocus,
+    isInText: document.activeElement === editor().contentDOM,
+    /** While it is not, the page hears nothing about the focus. */
+    isInFront: document.hasFocus(),
     lineEnding: workspace.active.lineEnding,
     language: shown('Language'),
     colors: state.facet(language) ? workspace.active.colors.id : '',
@@ -616,6 +632,36 @@ function look() {
       (selector) => document.querySelectorAll(selector).length,
     ),
     settings: lookAtSettings(),
+    palette: lookAtPalette(),
+  };
+}
+
+async function openRecent(name: string): Promise<void> {
+  const recent = app.commands.passing.find(({ title }) => title === `Open Recent: ${name}`);
+  if (!recent) throw new Error(`${name} is not a recent file`);
+  await command(recent.id);
+}
+
+const paletteField = () => document.querySelector<HTMLInputElement>('.palette input');
+
+/** Null if it is closed. */
+function lookAtPalette() {
+  if (!paletteField()) return null;
+  const rows = [...document.querySelectorAll<HTMLElement>('.palette .row')];
+  const part = (row: Element | undefined, name: string) => row?.querySelector(name)?.textContent ?? '';
+  const titleOf = (row: HTMLElement) => part(row, '.title').replace(part(row, '.detail'), '');
+  const active = rows.find((row) => row.classList.contains('active'));
+  const [box, list] = [active, document.querySelector('.palette .list')].map((it) => it?.getBoundingClientRect());
+  return {
+    count: rows.length,
+    first: rows.slice(0, 5).map(titleOf),
+    marked: [...(rows[0]?.querySelectorAll('b') ?? [])].map((mark) => mark.textContent),
+    active: active ? titleOf(active) : '',
+    shortcut: part(active, 'kbd'),
+    /** For screen readers. */
+    announced: document.getElementById(paletteField()?.getAttribute('aria-activedescendant') ?? '') === active,
+    isVisible: box !== undefined && list !== undefined && box.top >= list.top - 1 && box.bottom <= list.bottom + 1,
+    empty: text('.palette p'),
   };
 }
 
@@ -849,8 +895,9 @@ async function sessionStep(step: Step): Promise<object> {
   }
   if ('command' in step) {
     const start = performance.now();
-    await command(step.command);
-    if (step.took) return { [step.took]: Math.round((await painted()) - start) };
+    if ('meanwhile' in step) app.commands.run(step.command, 'menu');
+    await command('meanwhile' in step ? step.meanwhile : step.command);
+    if ('took' in step && step.took) return { [step.took]: Math.round((await painted()) - start) };
   }
   if ('show' in step) {
     const tab = workspace.tabs.find(({ file }) => file.name === step.show);
@@ -902,6 +949,28 @@ async function sessionStep(step: Step): Promise<object> {
     const [anchor, head] = step.select;
     editor().dispatch({ selection: { anchor, head } });
   }
+  if ('palette' in step || 'inPalette' in step) {
+    const field = paletteField();
+    if (!field) throw new Error('The palette is not open');
+    if ('palette' in step) {
+      const start = performance.now();
+      field.value = step.palette;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      if (step.took) return { [step.took]: Math.round((await painted()) - start) };
+    } else {
+      const event = { key: step.inPalette, bubbles: true, cancelable: true };
+      for (let i = 0; i < (step.times ?? 1); i++) field.dispatchEvent(new KeyboardEvent('keydown', event));
+    }
+  }
+  if ('clickPalette' in step) {
+    const rows = [...document.querySelectorAll<HTMLElement>('.palette .row')];
+    const row = rows.find((it) => it.textContent.trim().startsWith(step.clickPalette));
+    if (!row) throw new Error(`The palette does not have ${step.clickPalette}`);
+    row.click();
+  }
+  if ('focusText' in step) editor().contentDOM.focus();
+  if ('drop' in step) await invoke('harness_drop', { names: step.drop });
+  if ('openRecent' in step) await openRecent(step.openRecent);
   if ('typeFor' in step) return typeFor(step.typeFor);
   if ('choose' in step) await chooseLanguage(step.choose);
   if ('scroll' in step) return { [step.scroll]: await scrollThrough() };
@@ -930,8 +999,10 @@ async function sessionStep(step: Step): Promise<object> {
   if (!document.hidden) for (let i = 0; i < 3; i++) await painted();
   if ('place' in step) await invoke('harness_place', { to: step.place });
   if ('look' in step) {
-    const [place, checked] = [await invoke('harness_place', { to: null }), await invoke('harness_checked')];
-    return { [step.look]: { ...look(), place, checked } };
+    const place = await invoke('harness_place', { to: null });
+    const checked = await invoke('harness_checked');
+    const recent = await invoke('harness_submenu', { id: 'recent' });
+    return { [step.look]: { ...look(), place, checked, recent } };
   }
   return {};
 }
@@ -940,7 +1011,12 @@ async function testRecovery(scenario: RecoveryScenario): Promise<object> {
   const { workspace } = app;
   if (scenario.kind === 'session') {
     let result = {};
-    for (const step of scenario.steps) result = { ...result, ...(await sessionStep(step)) };
+    for (const [index, step] of scenario.steps.entries()) {
+      const seen = await sessionStep(step).catch((error: unknown) => {
+        throw new Error(`Step ${index + 1}, ${JSON.stringify(step).slice(0, 80)}: ${String(error)}`);
+      });
+      result = { ...result, ...seen };
+    }
     return result;
   }
   const restored = await openTabs();
@@ -1004,7 +1080,11 @@ async function run(scenario: Scenario | RecoveryScenario): Promise<object> {
   if (scenario.kind === 'shortcuts') return testShortcuts(editor(), app.commands, scenario.only);
 
   if (scenario.kind === 'append') {
-    await openFile(scenario.files[0], 300); // Someone may have to pick it in the dialog.
+    const [name] = scenario.files;
+    if (scenario.from === 'recent') await openRecent(name);
+    else if (!scenario.from) await openFile(name, 300); // Someone may have to pick it in the dialog.
+    await until(() => tabName() === name, `${name} to open`, scenario.from ? 300 : 20);
+    await idle();
     await task(scenario.pause);
     const view = editor();
     const insert = `${scenario.line}\n`;

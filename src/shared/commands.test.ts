@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accelerator, CommandRegistry, type Command } from './commands';
+import { accelerator, CommandRegistry, menuText, type Command } from './commands';
 
 const command = (id: string, more: Partial<Command> = {}): Command => ({ id, title: id, run: () => {}, ...more });
 
@@ -61,6 +61,21 @@ describe('CommandRegistry', () => {
     expect(new CommandRegistry([find], false).hint('find')).toBe('Find (Ctrl+Alt+F)');
     expect(new CommandRegistry([find], true).hint('find')).toBe('Find (\u2303\u21e7\u2318F)');
     expect(new CommandRegistry([command('a')]).hint('a')).toBe('a');
+  });
+
+  it('also knows commands that come and go', () => {
+    const ran: string[] = [];
+    const registry = new CommandRegistry([command('a')]);
+    registry.passing = [command('recent.1', { run: () => ran.push('first') })];
+    registry.run('recent.1', 'menu');
+    expect(ran).toEqual(['first']);
+    expect(registry.all().map(({ id }) => id)).toEqual(['a']);
+    registry.passing = [];
+    expect(registry.find('recent.1')).toBeUndefined();
+  });
+
+  it('keeps names of files out of the marks of a menu', () => {
+    expect(menuText('R&D\tnotes\n.txt')).toBe('R&&D notes .txt');
   });
 
   it('translates shortcuts for native menus', () => {

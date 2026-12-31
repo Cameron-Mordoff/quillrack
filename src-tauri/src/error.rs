@@ -9,6 +9,12 @@ pub enum AppError {
     #[error("\"{name}\" could not be opened: {source}")]
     Open { name: String, source: io::Error },
 
+    #[error("\"{name}\" is a folder. Quillrack opens files only.")]
+    Folder { name: String },
+
+    #[error("\"{name}\" was deleted or moved, so it is not in the list of recent files any more.")]
+    NotRecent { name: String },
+
     #[error("A file from last time could not be reopened. Open it again to continue: {source}")]
     Reopen { source: io::Error },
 
@@ -93,6 +99,8 @@ impl AppError {
     fn code(&self) -> &'static str {
         match self {
             Self::Open { .. } => "open",
+            Self::Folder { .. } => "folder",
+            Self::NotRecent { .. } => "notRecent",
             Self::Reopen { .. } => "reopen",
             Self::TooLarge { .. } => "tooLarge",
             Self::Save { .. } => "save",

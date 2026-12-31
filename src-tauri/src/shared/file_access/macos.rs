@@ -61,8 +61,13 @@ impl FileAccess for MacFileAccess {
                 &mut stale,
             )
         }
-        .map_err(|error| io_error(&error))?;
+        .map_err(|error| restore_error(&error))?;
         let path = url.to_file_path().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        // A bookmark follows a file, also when the user deletes it. What is saved there would be gone as
+        // soon as the Trash is emptied.
+        if is_in_trash(&path) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "the file is in the Trash"));
+        }
         let access = ScopedAccess::start(url)?;
         Ok(Restored { path, stale: stale.as_bool(), access: Some(Box::new(access)) })
     }
@@ -150,6 +155,22 @@ fn file_url(path: &Path) -> io::Result<Retained<NSURL>> {
 
 fn io_error(error: &NSError) -> io::Error {
     io::Error::other(error.localizedDescription().to_string())
+}
+
+/// The user's own Trash, the one of iCloud Drive, or the one of another drive.
+fn is_in_trash(path: &Path) -> bool {
+    path.components().any(|part| [".Trash", ".Trashes"].iter().any(|name| part.as_os_str() == *name))
+}
+
+/// Says if the file is gone, because that is no failure of the bookmark.
+fn restore_error(error: &NSError) -> io::Error {
+    /// `NSFileNoSuchFileError` and `NSFileReadNoSuchFileError`.
+    const GONE: [isize; 2] = [4, 260];
+
+    if error.domain().to_string() == "NSCocoaErrorDomain" && GONE.contains(&error.code()) {
+        return io::Error::new(io::ErrorKind::NotFound, error.localizedDescription().to_string());
+    }
+    io_error(error)
 }
 
 #[cfg(test)]
@@ -269,6 +290,35 @@ mod tests {
         run("chflags", &["nouchg"], &path);
         assert!(matches!(result, Err(ReplaceError::Unchanged(_))));
         assert_eq!(fs::read(&path).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_remembered_file_is_found_after_a_move_and_missing_after_a_delete() {
+        let (dir, path) = file_with("old");
+        let access = MacFileAccess { backups: dir.path().join("backups") };
+        let token = access.remember(&path).unwrap();
+        let moved = dir.path().join("moved.txt");
+        fs::rename(&path, &moved).unwrap();
+        let found = access.restore(&token).unwrap().path;
+        assert_eq!(fs::canonicalize(found).unwrap(), fs::canonicalize(&moved).unwrap());
+        fs::remove_file(&moved).unwrap();
+        assert_eq!(access.restore(&token).err().unwrap().kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_file_in_the_trash_counts_as_deleted_until_it_is_put_back() {
+        let (dir, path) = file_with("old");
+        let access = MacFileAccess { backups: dir.path().join("backups") };
+        let token = access.remember(&path).unwrap();
+        // Not the real one, which belongs to the user.
+        for trash in [".Trash", ".Trashes/501"] {
+            let trash = dir.path().join(trash);
+            fs::create_dir_all(&trash).unwrap();
+            fs::rename(&path, trash.join("file.txt")).unwrap();
+            assert_eq!(access.restore(&token).err().unwrap().kind(), io::ErrorKind::NotFound);
+            fs::rename(trash.join("file.txt"), &path).unwrap();
+            access.restore(&token).unwrap();
+        }
     }
 
     #[test]

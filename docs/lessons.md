@@ -35,6 +35,10 @@ Add a lesson in the same change that taught it. A lesson belongs here only if it
 - **Never automate a real file dialog.** One such test went wrong and changed a personal file. The test build now takes names from a new temp folder and refuses everything outside it.
 - **Test the crash, not only the save.** Kill the app while it types, and only its page, and compare what comes back.
 - **Use real files.** Files from the PC found what invented examples did not, for language detection and for indentation.
+- **A test that fails only sometimes has a reason.** One of ours passed eight times out of nine. The cause was a real bug: a file that was slow to open took the focus, and the next keys would have gone into it. Another failed once on the Mac and never on Windows, because of a file lock. Find the order of events that fails, and make a test that forces it.
+- **Keep the hands off while the window has to stay in front.** A page hears nothing about the focus while another window has it. The tests should say so instead of failing with a riddle.
+- **Try the worst input for anything that searches.** Our first search by initials took forever on a long name with many equal letters.
+- **Test by hand with normal rights.** An app that is started from an administrator terminal runs as administrator too, and Windows then blocks drops from Explorer. `explorer.exe <path to the app>` starts it with normal rights from any terminal.
 - **Windows and macOS have different web engines.** The same page behaves differently. So far: when colors are drawn, how a runaway regex ends, and who receives a shortcut.
 - **Measure release builds only**, one at a time, with the window visible.
 
@@ -46,6 +50,9 @@ Add a lesson in the same change that taught it. A lesson belongs here only if it
 | Tauri cannot remember file access in the Mac sandbox | Use security-scoped bookmarks, through `FileAccess` | `shared/file_access` |
 | Tauri makes no MSIX packages | Pack it with `makeappx`. The Store signs it for free | 0008 |
 | On Windows, a menu gets no shortcuts while the page has the focus | The page handles them all, and the menu only shows them | 0004 |
+| To get the paths of dropped files, Tauri takes every drop. Dragging text or anything else inside the page then does not work | Use pointer events for dragging in the page, as our tabs do | 0016 |
+| On a Mac, a bookmark follows a file into the Trash. A deleted file then opens again, and what is saved there is lost | Treat a file in the Trash as deleted | `shared/file_access` |
+| On a Mac, a file lock can outlast closing the file, because a program that is being started has a copy of it for a moment | Unlock it explicitly | `session/folder.rs` |
 | F5 and Ctrl+R reload the page, and unsaved input is gone | Turn off `browserAcceleratorKeys` | Playbook |
 | Replacing a file can lose permissions, links or the file itself | Use `FileAccess` instead of writing directly | 0006 |
 | JavaScript cannot stop a slow regex | Run it in a worker that can be ended | 0012 |
@@ -63,6 +70,7 @@ Nothing in the `shared` folders knows anything about Quillrack.
 
 | Part | Where | State |
 |---|---|---|
+| Search by parts of a name, for a command palette | `src/shared/find-by-name.ts` | Works. The palette itself belongs to Quillrack |
 | List of commands with shortcuts and native menus | `src/shared/commands.ts`, `src-tauri/src/shared/menu.rs` | Works. The shortcuts use CodeMirror's key handling, so an app without an editor needs a small replacement |
 | Shortcuts that the user can change | `src/shared/custom-keys.ts` | Works |
 | Settings in a readable JSON file | `src/shared/json-text.ts`, `src-tauri/src/shared/settings_file.rs` | Works. The settings window belongs to Quillrack |
