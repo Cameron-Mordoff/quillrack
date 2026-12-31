@@ -3,9 +3,11 @@
 //   npm run bench -- session <file in bench-data> [runs] [--plain] [--tabs=<n>]
 //   npm run bench -- open   <file in bench-data> [runs] [--plain] [--tabs=<n>]
 //   npm run bench -- reload <file in bench-data> [runs] [--plain]
+//   npm run bench -- search <file in bench-data> [runs] [--plain]
 //   npm run bench -- typing <file in bench-data> [--plain] [--pace=<ms>] [--parse-ahead]
 // session starts the app with tabs from last time.
 // reload adds a line to the file while it is open.
+// search finds text, types with the search bar open, and replaces everything.
 // --plain renames the file to .txt, which turns highlighting off.
 // --tabs opens the file that many times, each in its own tab, and measures the last one.
 // --pace waits after each character. 33 is a held-down key; the default is one per frame.
@@ -21,9 +23,9 @@ const plain = flags.includes('--plain');
 const pace = Number(flags.find((flag) => flag.startsWith('--pace='))?.slice(7) ?? 0);
 const tabs = Number(flags.find((flag) => flag.startsWith('--tabs='))?.slice(7) ?? 1);
 const source = kind === 'startup' ? null : rest.shift();
-const runs = Number(rest[0] ?? { startup: 10, session: 5, open: 3, reload: 1, typing: 1 }[kind]);
-if (!['startup', 'session', 'open', 'reload', 'typing'].includes(kind) || (kind !== 'startup' && !source)) {
-  console.error('Usage: npm run bench -- startup | session <file> | open <file> | reload <file> | typing <file>. See scripts/bench.mjs.');
+const runs = Number(rest[0] ?? { startup: 10, session: 5, open: 3, reload: 1, search: 1, typing: 1 }[kind]);
+if (!['startup', 'session', 'open', 'reload', 'search', 'typing'].includes(kind) || (kind !== 'startup' && !source)) {
+  console.error('Usage: npm run bench -- startup | session <file> | open <file> | reload <file> | search <file> | typing <file>. See scripts/bench.mjs.');
   process.exit(2);
 }
 

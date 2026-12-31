@@ -1,6 +1,7 @@
 import type { EditorState, Extension, StateEffect } from '@codemirror/state';
 import { EditorView, type Command as EditorCommand } from '@codemirror/view';
 import { isMac } from '../../shared/commands';
+import { isInTextField } from '../../shared/text-field';
 import {
   contents,
   convertLineEndings,
@@ -202,7 +203,8 @@ export class Workspace {
         this.message = errorMessage(error);
       } finally {
         this.busy = false;
-        this.#view.focus();
+        // After saving from the search bar, the next key still belongs there.
+        if (!isInTextField()) this.#view.focus();
       }
     };
     return (this.#running = run());
@@ -241,6 +243,7 @@ export class Workspace {
   #show(tab: Tab): void {
     this.active = tab;
     this.#display(tab);
+    this.#view.focus();
     performance.mark('open:shown');
     // If it was tried before, the user decides when to try again.
     if (tab.isWaiting && !tab.notice) void this.#load(tab);

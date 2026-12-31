@@ -1,10 +1,12 @@
 import { redo, selectAll, undo } from '@codemirror/commands';
 import type { Command, CommandRegistry, MenuEntry, NativeItem } from '../../shared/commands';
+import { editTextField } from '../../shared/text-field';
 import { CONVERT_TO, REOPEN_WITH } from '../encodings';
+import type { Search } from '../search/search.svelte';
 import { LINE_ENDINGS, type Workspace } from '../state/workspace.svelte';
 
 /** Everything Quillrack can do, apart from moving the cursor and typing. */
-export function createCommands(workspace: Workspace, mac: boolean): Command[] {
+export function createCommands(workspace: Workspace, search: Search, mac: boolean): Command[] {
   return [
     { id: 'file.new', title: 'New', key: 'Mod-n', run: () => void workspace.create() },
     { id: 'file.open', title: 'Open…', key: 'Mod-o', run: () => void workspace.open() },
@@ -31,9 +33,54 @@ export function createCommands(workspace: Workspace, mac: boolean): Command[] {
         ]
       : [{ id: 'app.quit', title: 'Exit', label: 'E&xit', run: () => void workspace.quit() }]),
 
-    { id: 'edit.undo', title: 'Undo', key: 'Mod-z', run: () => workspace.edit(undo) },
-    { id: 'edit.redo', title: 'Redo', key: 'Mod-y', mac: 'Mod-Shift-z', run: () => workspace.edit(redo) },
-    { id: 'edit.selectAll', title: 'Select All', key: 'Mod-a', run: () => workspace.edit(selectAll) },
+    { id: 'edit.undo', title: 'Undo', key: 'Mod-z', run: () => editTextField('undo') || workspace.edit(undo) },
+    { id: 'edit.redo', title: 'Redo', key: 'Mod-y', mac: 'Mod-Shift-z', run: () => editTextField('redo') || workspace.edit(redo) },
+    {
+      id: 'edit.selectAll',
+      title: 'Select All',
+      key: 'Mod-a',
+      run: () => editTextField('selectAll') || workspace.edit(selectAll),
+    },
+
+    { id: 'search.find', title: 'Find…', key: 'Mod-f', run: () => search.open('find') },
+    // Cmd+H hides the app on a Mac.
+    { id: 'search.replace', title: 'Replace…', key: 'Mod-h', mac: 'Mod-Alt-f', run: () => search.open('replace') },
+    { id: 'search.next', title: 'Find Next', key: 'F3', mac: 'Mod-g', run: () => search.go(1) },
+    { id: 'search.previous', title: 'Find Previous', key: 'Shift-F3', mac: 'Mod-Shift-g', run: () => search.go(-1) },
+    { id: 'search.goToLine', title: 'Go to Line…', key: 'Ctrl-g', run: () => search.openGoToLine() },
+    // For the search bar. They only make sense while it is open, so no menu has them.
+    {
+      id: 'searchBar.matchCase',
+      title: 'Match Case',
+      key: 'Alt-c',
+      mac: 'Mod-Alt-c',
+      run: () => search.toggle('matchCase'),
+    },
+    {
+      id: 'searchBar.wholeWord',
+      title: 'Whole Word',
+      key: 'Alt-w',
+      mac: 'Mod-Alt-w',
+      run: () => search.toggle('wholeWord'),
+    },
+    {
+      id: 'searchBar.regex',
+      title: 'Regular Expression',
+      key: 'Alt-r',
+      mac: 'Mod-Alt-r',
+      run: () => search.toggle('isRegex'),
+    },
+    {
+      id: 'searchBar.inSelection',
+      title: 'Only in the Selection',
+      key: 'Alt-l',
+      mac: 'Mod-Alt-l',
+      run: () => search.toggleScope(),
+    },
+    { id: 'searchBar.replace', title: 'Replace', run: () => search.replace() },
+    { id: 'searchBar.replaceAll', title: 'Replace All', run: () => search.replaceAll() },
+    { id: 'searchBar.toggleReplace', title: 'Show or Hide Replace', run: () => search.toggleReplace() },
+    { id: 'searchBar.close', title: 'Close', run: () => void search.close() },
 
     ...REOPEN_WITH.map(({ name, label }) => ({
       id: `encoding.reopen.${name}`,
@@ -84,6 +131,15 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     command('tab.close'),
     ...(mac ? [command('window.close')] : [separator, command('app.quit')]),
   ]);
+  const find = [
+    command('search.find'),
+    command('search.replace'),
+    separator,
+    command('search.next'),
+    command('search.previous'),
+    separator,
+    command('search.goToLine'),
+  ];
   const edit = submenu('&Edit', [
     command('edit.undo'),
     command('edit.redo'),
@@ -94,6 +150,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
     native('paste'),
     separator,
     command('edit.selectAll'),
+    ...(mac ? [separator, submenu('Find', find)] : []),
   ]);
   const format = submenu('F&ormat', [
     group('Reopen with Encoding', 'encoding.reopen'),
@@ -112,7 +169,7 @@ export function createMenu(commands: CommandRegistry, mac: boolean): MenuEntry[]
   const licenses = command('help.licenses');
   if (!mac) {
     const help = submenu('&Help', [licenses, separator, native('about')]);
-    return [file, edit, format, submenu('&View', tabs), help];
+    return [file, edit, submenu('&Search', find), format, submenu('&View', tabs), help];
   }
 
   const app = submenu('Quillrack', [

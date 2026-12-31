@@ -7,6 +7,11 @@
   --active-line: light-dark(#8c959f1a, #ffffff0d);
   --selection: light-dark(#b6d7ff, #2e4a6b);
   --accent: light-dark(#0969da, #6ea8fe);
+  --match: light-dark(#ffd33d66, #9e6a0366);
+  --match-current: light-dark(#ffab4a, #9e6a03);
+  --match-border: light-dark(#bc4c00, #f0883e);
+  --scope: light-dark(#54aeff26, #54aeff1f);
+  --problem: light-dark(#cf222e, #ff7b72);
   --font-ui: system-ui, sans-serif;
   --font-mono: 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
 }

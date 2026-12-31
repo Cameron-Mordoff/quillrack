@@ -7,6 +7,7 @@ import { CONVERT_TO } from './encodings';
 import { contents, fileText } from './editor/line-endings';
 import { isMac, type CommandRegistry } from '../shared/commands';
 import { checkShortcuts, testShortcuts } from './harness-shortcuts';
+import type { Search } from './search/search.svelte';
 import type { Workspace } from './state/workspace.svelte';
 
 type Scenario =
@@ -21,6 +22,8 @@ type Scenario =
   | { kind: 'typing'; files: [string]; pace: number; parseAhead: boolean }
   /** Another program adds a line to an open file, a few times. */
   | { kind: 'reload'; files: [string] }
+  /** Searches, types with the search bar open, replaces everything and undoes that. */
+  | { kind: 'search'; files: [string] }
   | { kind: 'roundtrip'; files: string[] }
   /** `saveAs` holds what to answer in each save dialog, in order. An empty answer cancels. */
   | { kind: 'saveAs'; files: [string]; saveAs: string[] }
@@ -60,19 +63,30 @@ type Step =
   /** Moves the window: x, y, width, height and whether it is maximized. */
   | { place: WindowPlace }
   | { wait: number }
+  /** Shows the window in these colors, for a screenshot. */
+  | { colors: 'light' | 'dark' }
   /** Another program writes a file, or deletes it. `had` is the name to report the old contents under. */
   | { write: string; text: string | number[] | null; had?: string }
+  /** Types into a field of the search bar, or presses a key there. */
+  | { field: string; text: string }
+  | { field: string; press: string; shift?: boolean; ctrl?: boolean; times?: number }
+  /** Selects a part of the text, as offsets. */
+  | { select: [number, number] }
+  /** Types into the text for this many ms, and reports the longest time in which nothing else could happen. */
+  | { typeFor: number }
   /**
    * Waits until all of this can be seen, as part of a longer text. Empty means nothing is shown there.
    * `byTimer` waits for the next regular check instead of asking for one.
    */
-  | { until: Partial<Record<'text' | 'notice' | 'message', string>>; byTimer?: boolean }
+  | { until: Partial<Record<Place, string>>; byTimer?: boolean }
   /** Types while another program changes the file, this many times. */
   | { race: string; rounds: number }
   /** Reports what the user would see, under this name. */
   | { look: string }
   /** The system closes the window. `hang` keeps the page busy forever, so it cannot answer. */
   | { close: 'normal' | 'hang' };
+
+type Place = 'text' | 'notice' | 'message' | 'bar';
 
 type WindowPlace = [number, number, number, number, boolean];
 
@@ -103,6 +117,7 @@ async function until(condition: () => boolean, what: string, seconds = 20): Prom
 /** What main.ts hands over. */
 export interface App {
   workspace: Workspace;
+  search: Search;
   commands: CommandRegistry;
 }
 let app: App;
@@ -496,6 +511,8 @@ async function testTabs(): Promise<object> {
   return { long: app.workspace.tabs[1] === app.workspace.active ? view.state.doc.toString() : '' };
 }
 
+const fields = () => [...document.querySelectorAll<HTMLInputElement>('.bar input')];
+
 /** What the user would find, without going to any tab. */
 function look() {
   const { workspace } = app;
@@ -516,6 +533,11 @@ function look() {
     notice: text('.notice span'),
     buttons: [...document.querySelectorAll('.notice button')].map((button) => button.textContent.trim()),
     message: text('.message'),
+    bar: text('.bar .status'),
+    fields: fields().map(({ name, value }) => [name, value]),
+    focus: document.activeElement instanceof HTMLInputElement ? document.activeElement.name : '',
+    selected: state.sliceDoc(state.selection.main.from, state.selection.main.to),
+    marked: [...document.querySelectorAll('.cm-search-match')].map((element) => element.textContent),
     hidden: document.visibilityState === 'hidden',
   };
 }
@@ -601,6 +623,61 @@ async function measureReload(name: string): Promise<object> {
   return { rounds: shown.length, shown: summary(shown), blocked: summary(blocked) };
 }
 
+/** How long it takes until something can be seen, and for how long nothing else can happen meanwhile. */
+async function measured(start: () => unknown, isDone: () => boolean): Promise<{ took: number; blocked: number }> {
+  const began = performance.now();
+  let last = began;
+  let blocked = 0;
+  await start();
+  do {
+    if (last - began > 30_000) throw new Error(`Timed out. The search bar says: ${text('.bar .status')}`);
+    await task();
+    const now = performance.now();
+    blocked = Math.max(blocked, now - last);
+    last = now;
+  } while (!isDone());
+  return { took: last - began, blocked };
+}
+
+async function measureSearch(name: string): Promise<object> {
+  await openFile(name);
+  const status = () => text('.bar .status');
+  const search = (value: string) =>
+    measured(
+      () => app.search.change({ text: value }),
+      () => / of \d/.test(status()),
+    );
+  // The first search also starts the worker and gives it the text.
+  const first = await measured(
+    () => {
+      app.commands.run('search.replace', 'page');
+      app.search.change({ text: 'warning' });
+    },
+    () => / of \d/.test(status()),
+  );
+  const literal = await search('error');
+  const count = status();
+  await command('searchBar.regex');
+  const regex = await search('"srv-[a-z]+-\\d+"');
+  await command('searchBar.regex');
+  await search('error');
+  const view = editor();
+  const typing = await typeAt(view, view.state.doc.line(Math.ceil(view.state.doc.lines / 2)).to, 0);
+  await until(() => !/Searching/.test(status()), 'the search after typing');
+
+  app.search.replacement = 'problem';
+  const { length } = view.state.doc;
+  const replaceAll = await measured(
+    () => command('searchBar.replaceAll'),
+    () => status().startsWith('Replaced'),
+  );
+  const undone = await measured(
+    () => undo(view),
+    () => view.state.doc.length === length,
+  );
+  return { count, first, literal, regex, typing, replaceAll, undone };
+}
+
 /** Whatever happens first, a typed character is never lost, and the file is never overwritten. */
 async function race(name: string, rounds: number): Promise<object> {
   let reloaded = 0;
@@ -627,6 +704,22 @@ async function race(name: string, rounds: number): Promise<object> {
   return { race: { rounds, reloaded } };
 }
 
+async function typeFor(ms: number): Promise<object> {
+  const start = performance.now();
+  let last = start;
+  let longest = 0;
+  let typed = 0;
+  while (last - start < ms) {
+    append('x');
+    typed++;
+    await task(10);
+    const now = performance.now();
+    longest = Math.max(longest, now - last);
+    last = now;
+  }
+  return { typed, longest: Math.round(longest) };
+}
+
 async function sessionStep(step: Step): Promise<object> {
   const { workspace } = app;
   if ('write' in step) {
@@ -635,7 +728,7 @@ async function sessionStep(step: Step): Promise<object> {
   }
   if ('race' in step) return race(step.race, step.rounds);
   if ('until' in step) {
-    const wanted = Object.entries(step.until) as ['text' | 'notice' | 'message', string][];
+    const wanted = Object.entries(step.until) as [Place, string][];
     const isThere = () => {
       const now = look();
       return wanted.every(([where, part]) => (part ? String(now[where]).includes(part) : !now[where]));
@@ -652,6 +745,22 @@ async function sessionStep(step: Step): Promise<object> {
     workspace.activate(tab);
   }
   if ('type' in step) append(step.type);
+  if ('field' in step) {
+    const field = fields().find(({ name }) => name === step.field);
+    if (!field) throw new Error(`There is no field ${step.field}`);
+    if ('text' in step) {
+      field.value = step.text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      const event = { key: step.press, shiftKey: step.shift, ctrlKey: step.ctrl, bubbles: true, cancelable: true };
+      for (let i = 0; i < (step.times ?? 1); i++) field.dispatchEvent(new KeyboardEvent('keydown', event));
+    }
+  }
+  if ('select' in step) {
+    const [anchor, head] = step.select;
+    editor().dispatch({ selection: { anchor, head } });
+  }
+  if ('typeFor' in step) return typeFor(step.typeFor);
   if ('cursor' in step) {
     const view = editor();
     const start = (line: number) => view.state.doc.line(line).from;
@@ -661,6 +770,7 @@ async function sessionStep(step: Step): Promise<object> {
     });
   }
   if ('wait' in step) await task(step.wait);
+  if ('colors' in step) document.documentElement.style.colorScheme = step.colors;
   await task();
   await idle();
   if (!document.hidden) for (let i = 0; i < 3; i++) await painted();
@@ -755,6 +865,7 @@ async function run(scenario: Scenario | RecoveryScenario): Promise<object> {
   if (scenario.kind === 'tabs') return testTabs();
 
   if (scenario.kind === 'reload') return measureReload(scenario.files[0]);
+  if (scenario.kind === 'search') return measureSearch(scenario.files[0]);
 
   if (scenario.kind !== 'open' && scenario.kind !== 'typing') return testRecovery(scenario);
 

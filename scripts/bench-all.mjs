@@ -16,6 +16,8 @@ const scenarios = [
   'open json-100mb.json --plain',
   'reload json-10mb.json --plain',
   'reload json-100mb.json --plain',
+  'search json-10mb.json --plain',
+  'search json-100mb.json --plain',
   'typing json-2mb.json',
   'typing json-5mb.json',
   'typing json-10mb.json',

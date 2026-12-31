@@ -88,6 +88,13 @@ export class CommandRegistry {
     return this.#mac ? (mac ?? key) : key;
   }
 
+  /** The title and the shortcut, for a tooltip. */
+  hint(id: string): string {
+    const command = this.get(id);
+    const key = this.keyOf(command);
+    return key ? `${command.title} (${keyText(key, this.#mac)})` : command.title;
+  }
+
   menuEntry(id: string): MenuEntry {
     const command = this.get(id);
     const key = this.keyOf(command);
@@ -102,6 +109,17 @@ export function accelerator(key: string): string {
     .split('-')
     .map((part) => (part === 'Mod' ? 'CmdOrCtrl' : part.length === 1 ? part.toUpperCase() : part))
     .join('+');
+}
+
+/** Macs show symbols in this order and without anything between them. */
+const MAC_SYMBOLS = { Ctrl: '\u2303', Alt: '\u2325', Shift: '\u21e7', Mod: '\u2318' };
+
+/** How the system writes a shortcut. */
+export function keyText(key: string, mac: boolean): string {
+  const parts = key.split('-').map((part) => (part.length === 1 ? part.toUpperCase() : part));
+  if (!mac) return parts.map((part) => (part === 'Mod' ? 'Ctrl' : part)).join('+');
+  const held = Object.entries(MAC_SYMBOLS).flatMap(([name, symbol]) => (parts.includes(name) ? symbol : []));
+  return held.join('') + (parts.at(-1) ?? '');
 }
 
 /** Makes the shortcuts work everywhere in the window, also when something else than the editor has focus. */
